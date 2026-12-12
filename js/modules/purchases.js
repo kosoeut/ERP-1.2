@@ -48,6 +48,40 @@ function calcReceivingStatus(items = []) {
   return 'Partial';
 }
 
+// Inline BOM Parts List HTML Builder for PO (Live updates with Qty without losing focus)
+function buildPoBomPartsHtml(bomProd, qty, allProducts, warehouses) {
+  const sets = Math.max(1, Number(qty) || 1);
+  return (bomProd.bom || []).map(comp => {
+    const raw = allProducts.find(x => x.id === comp.productId);
+    const needQty = +(Number(comp.qty || 0) * sets).toFixed(2);
+    const totalStk = warehouses.reduce((s, w) => s + Number(raw?.stock?.[w.id] || 0), 0);
+    const unitCost = Number(raw?.cost || 0);
+    return `<div class="flex justify-between gap-2 text-[10px] leading-tight">
+      <span class="truncate text-purple-900">• ${raw?.name || comp.productId}</span>
+      <span class="whitespace-nowrap text-slate-600">×${needQty} <span class="opacity-75">@${Utils.formatMoney(unitCost)} (Stk: ${totalStk})</span></span>
+    </div>`;
+  }).join('');
+}
+
+function buildPoBomPreviewBox(bomProd, qty, idx, allProducts, warehouses) {
+  if (!bomProd || bomProd.type !== 'bom' || !(bomProd.bom || []).length) return '';
+  return `
+    <div class="mt-1.5 p-2 rounded-lg bg-purple-50 border border-purple-200 space-y-1">
+      <div class="flex justify-between items-center gap-2">
+        <span class="text-[10px] font-bold text-purple-800 uppercase">
+          <i class="fa-solid fa-layer-group mr-1"></i>BOM Parts (${bomProd.bom.length})
+        </span>
+        <button type="button" data-po-explode="${idx}"
+          class="px-2 py-0.5 bg-purple-600 hover:bg-purple-700 text-white rounded text-[10px] font-semibold transition">
+          <i class="fa-solid fa-diagram-project mr-1"></i>Explode to Parts
+        </button>
+      </div>
+      <div id="po-bom-parts-${idx}" class="space-y-0.5">
+        ${buildPoBomPartsHtml(bomProd, qty, allProducts, warehouses)}
+      </div>
+    </div>`;
+}
+
 /* =========================================================
    1. SUPPLIERS (360° PROFILE INSPECTOR + PARAGRAPH ADDRESS)
    ========================================================= */
@@ -166,7 +200,7 @@ export async function renderSuppliers(container) {
 }
 
 /* =========================================================
-   2. WIDE PURCHASE ORDERS (PARTIAL PAY + PARTIAL GRN + FIFO)
+   2. WIDE PURCHASE ORDERS (INLINE BOM PREVIEW & EXPLODE + GRN)
    ========================================================= */
 export async function renderPurchases(container) {
   const [purchases, suppliers, products, warehouses, taxTiers, payTerms, payMethods, settingsList] = await Promise.all([
@@ -174,7 +208,6 @@ export async function renderPurchases(container) {
     DB.getAll('taxTiers'), DB.getAll('paymentTerms'), DB.getAll('paymentMethods'), DB.getAll('settings')
   ]);
   const settings = settingsList[0] || {};
-  const bomProducts = products.filter(p => p.type === 'bom');
 
   const totalSpend = purchases.reduce((a, p) => a + Number(p.total || 0), 0);
   const totalAP = purchases.reduce((a, p) => a + Number(p.dueAmount || 0), 0);
@@ -280,7 +313,7 @@ export async function renderPurchases(container) {
                 const net = Math.max(0, (Number(i.qty) * Number(i.cost)) - Number(i.discAmt || 0));
                 return `
                   <tr>
-                    <td class="p-2 font-semibold">${i.name}</td>
+                    <td class="p-2 font-semibold">${i.name} ${i.fromBom ? `<span class="badge bg-purple-100 text-purple-700 ml-1">BOM:${i.fromBom}</span>` : ''}</td>
                     <td class="p-2 text-right font-bold">${i.qty}</td>
                     <td class="p-2 text-right font-bold ${rem > 0 ? 'text-amber-600' : 'text-emerald-600'}">${i.receivedQty} ${rem > 0 ? `(${rem} left)` : '✓'}</td>
                     <td class="p-2 text-right">${Utils.formatMoney(i.cost)}</td>
@@ -327,7 +360,6 @@ export async function renderPurchases(container) {
     document.getElementById('insp-po-pr').onclick = () => printPO(po, settings);
     if (canMod()) document.getElementById('insp-po-ed').onclick = () => { Utils.closeModal(); openPoModal(po); };
 
-    // Record Partial Supplier Payment (#3)
     if (Number(po.dueAmount) > 0) {
       document.getElementById('insp-po-pay').onclick = () => {
         Utils.openModal(`Record Partial Payment (A/P) — ${po.poNo}`, `
@@ -371,7 +403,6 @@ export async function renderPurchases(container) {
       };
     }
 
-    // Partial Goods Receiving / GRN Batch (#3)
     if (hasUnreceived) {
       document.getElementById('insp-po-grn').onclick = () => {
         Utils.openModal(`Partial Goods Receiving (GRN) — ${po.poNo}`, `
@@ -453,7 +484,7 @@ export async function renderPurchases(container) {
     }
   };
 
-  /* WIDE SO-STYLE PO CREATION / EDIT MODAL */
+  /* WIDE SO-STYLE PO CREATION / EDIT MODAL WITH INLINE BOM PREVIEW & EXPLODE */
   const openPoModal = (existing = null, preloadedItems = null, preloadedNote = '') => {
     const po = existing || {
       date: Utils.today(), supplierId: suppliers[0]?.id || '', warehouseId: warehouses[0]?.id || '',
@@ -482,18 +513,11 @@ export async function renderPurchases(container) {
         </div>
 
         <div class="flex flex-wrap justify-between items-center gap-2 pt-2 border-t">
-          <span class="text-xs font-bold text-slate-700"><i class="fa-solid fa-boxes-stacked mr-1 text-emerald-600"></i> Purchase Line Items (Line Discount Supported)</span>
-          <div class="flex flex-wrap gap-1.5">
-            ${bomProducts.length ? `
-              <div class="flex gap-1 items-center bg-purple-50 border border-purple-200 rounded-lg px-2 py-0.5">
-                <select id="po-bom-sel" class="bg-transparent text-xs font-semibold text-purple-800 outline-none max-w-[160px]">${bomProducts.map(b => `<option value="${b.id}">BOM: ${b.name}</option>`).join('')}</select>
-                <button type="button" id="po-bom-exp" class="text-[11px] bg-purple-600 text-white px-2 py-0.5 rounded font-semibold">+ Explode Parts</button>
-              </div>` : ''}
-            <button type="button" id="po-add-ln" class="btn-primary text-xs py-1"><i class="fa-solid fa-plus"></i> Add Item</button>
-          </div>
+          <span class="text-xs font-bold text-slate-700"><i class="fa-solid fa-boxes-stacked mr-1 text-emerald-600"></i> Purchase Line Items <span class="font-normal text-slate-400">(Select a [BOM] item to view parts &amp; explode)</span></span>
+          <button type="button" id="po-add-ln" class="btn-primary text-xs py-1"><i class="fa-solid fa-plus"></i> Add Item</button>
         </div>
 
-        <div class="border rounded-xl overflow-x-auto max-h-64">
+        <div class="border rounded-xl overflow-x-auto max-h-72">
           <table class="w-full text-xs text-left">
             <thead class="bg-slate-50 border-b text-slate-600">
               <tr>
@@ -537,6 +561,7 @@ export async function renderPurchases(container) {
     const updatePoTotalsOnly = () => {
       let subtotal = 0;
       lines.forEach((l, idx) => {
+        const prod = products.find(p => p.id === l.productId);
         const qty = Number(l.qty) || 0;
         const cost = Number(l.cost) || 0;
         const gross = qty * cost;
@@ -544,8 +569,15 @@ export async function renderPurchases(container) {
         const net = Math.max(0, gross - l.discAmt);
         l.netUnitCost = qty > 0 ? net / qty : cost;
         subtotal += net;
+
         const cell = document.getElementById(`po-lt-${idx}`);
         if (cell) cell.textContent = Utils.formatMoney(net);
+
+        // Live-update inline BOM parts list when Qty changes (no focus loss)
+        const bomPartsBox = document.getElementById(`po-bom-parts-${idx}`);
+        if (bomPartsBox && prod?.type === 'bom') {
+          bomPartsBox.innerHTML = buildPoBomPartsHtml(prod, qty, products, warehouses);
+        }
       });
 
       const vdv = Number(document.getElementById('po-vdv').value || 0);
@@ -574,25 +606,55 @@ export async function renderPurchases(container) {
       const tbody = document.getElementById('po-lines');
       tbody.innerHTML = !lines.length
         ? `<tr><td colspan="6" class="p-4 text-center text-slate-400">Click "+ Add Item" to add products.</td></tr>`
-        : lines.map((l, idx) => `
-            <tr>
-              <td class="p-1.5"><select data-lp="${idx}" class="input-field line-prod-select text-xs py-1">${products.map(p => `<option value="${p.id}" ${p.id === l.productId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}</select></td>
-              <td class="p-1.5"><input type="number" min="1" step="any" data-lq="${idx}" class="input-field line-qty-input text-xs py-1" value="${l.qty}"></td>
-              <td class="p-1.5"><input type="number" min="0" step="any" data-lc="${idx}" class="input-field line-price-input text-xs py-1" value="${l.cost}"></td>
-              <td class="p-1.5">
-                <div class="disc-combo">
-                  <input type="number" min="0" step="any" data-ldv="${idx}" class="input-field text-xs py-1" value="${l.discVal || 0}">
-                  <select data-ldt="${idx}" class="input-field text-xs py-1"><option value="amt" ${l.discType !== 'pct' ? 'selected' : ''}>Amt</option><option value="pct" ${l.discType === 'pct' ? 'selected' : ''}>%</option></select>
-                </div>
-              </td>
-              <td class="p-1.5 text-right font-bold whitespace-nowrap" id="po-lt-${idx}">0</td>
-              <td class="p-1.5 text-center"><button type="button" data-lr="${idx}" class="text-rose-500 p-1"><i class="fa-solid fa-trash"></i></button></td>
-            </tr>`).join('');
+        : lines.map((l, idx) => {
+            const prod = products.find(p => p.id === l.productId);
+            return `
+              <tr class="align-top">
+                <td class="p-1.5">
+                  <select data-lp="${idx}" class="input-field line-prod-select text-xs py-1">
+                    ${products.map(p => `<option value="${p.id}" ${p.id === l.productId ? 'selected' : ''}>${p.type === 'bom' ? '[BOM] ' : ''}${p.name} (${p.sku})</option>`).join('')}
+                  </select>
+                  ${l.fromBom ? `<span class="inline-block mt-1 text-[10px] text-purple-600 font-semibold"><i class="fa-solid fa-diagram-project mr-0.5"></i>Part of BOM: ${l.fromBom}</span>` : ''}
+                  ${buildPoBomPreviewBox(prod, l.qty, idx, products, warehouses)}
+                </td>
+                <td class="p-1.5"><input type="number" min="1" step="any" data-lq="${idx}" class="input-field line-qty-input text-xs py-1" value="${l.qty}"></td>
+                <td class="p-1.5"><input type="number" min="0" step="any" data-lc="${idx}" class="input-field line-price-input text-xs py-1" value="${l.cost}"></td>
+                <td class="p-1.5">
+                  <div class="disc-combo">
+                    <input type="number" min="0" step="any" data-ldv="${idx}" class="input-field text-xs py-1" value="${l.discVal || 0}">
+                    <select data-ldt="${idx}" class="input-field text-xs py-1"><option value="amt" ${l.discType !== 'pct' ? 'selected' : ''}>Amt</option><option value="pct" ${l.discType === 'pct' ? 'selected' : ''}>%</option></select>
+                  </div>
+                </td>
+                <td class="p-1.5 text-right font-bold whitespace-nowrap pt-2.5" id="po-lt-${idx}">0</td>
+                <td class="p-1.5 text-center pt-2"><button type="button" data-lr="${idx}" class="text-rose-500 p-1"><i class="fa-solid fa-trash"></i></button></td>
+              </tr>`;
+          }).join('');
 
       tbody.querySelectorAll('[data-lp]').forEach(el => el.onchange = () => {
         const p = products.find(x => x.id === el.value);
-        lines[el.dataset.lp] = { productId: p.id, qty: lines[el.dataset.lp].qty, cost: p.cost || 0, discVal: 0, discType: 'amt' };
+        lines[el.dataset.lp] = { productId: p.id, qty: lines[el.dataset.lp].qty, cost: p.cost || 0, discVal: 0, discType: 'amt', fromBom: '' };
         renderPoLines();
+      });
+      // Inline Explode Button inside BOM line
+      tbody.querySelectorAll('[data-po-explode]').forEach(btn => btn.onclick = () => {
+        const idx = Number(btn.dataset.poExplode);
+        const line = lines[idx];
+        const bp = products.find(p => p.id === line?.productId);
+        if (!bp) return;
+        const exploded = explodeBomComponents(bp, Math.max(1, Number(line.qty) || 1), products, warehouses).map(item => {
+          const partProd = products.find(p => p.id === item.productId);
+          return {
+            productId: item.productId,
+            qty: item.qty,
+            cost: Number(partProd?.cost || 0),
+            discVal: 0,
+            discType: 'amt',
+            fromBom: bp.sku
+          };
+        });
+        lines.splice(idx, 1, ...exploded);
+        renderPoLines();
+        Utils.toast(`Exploded "${bp.name}" into ${exploded.length} component parts!`, 'info');
       });
       tbody.querySelectorAll('[data-lq]').forEach(el => el.oninput = () => { lines[el.dataset.lq].qty = Number(el.value) || 0; updatePoTotalsOnly(); });
       tbody.querySelectorAll('[data-lc]').forEach(el => el.oninput = () => { lines[el.dataset.lc].cost = Number(el.value) || 0; updatePoTotalsOnly(); });
@@ -614,12 +676,6 @@ export async function renderPurchases(container) {
       if (!products.length) return Utils.toast('Add products first', 'error');
       lines.push({ productId: products[0].id, qty: 1, cost: products[0].cost || 0, discVal: 0, discType: 'amt' });
       renderPoLines();
-    };
-    const bomBtn = document.getElementById('po-bom-exp');
-    if (bomBtn) bomBtn.onclick = () => {
-      const bp = products.find(p => p.id === document.getElementById('po-bom-sel').value);
-      const sets = Math.max(1, Number(prompt(`Order parts for how many sets of "${bp?.name}"?`, '1')) || 0);
-      if (bp && sets) { lines.push(...explodeBomComponents(bp, sets, products, warehouses)); renderPoLines(); }
     };
 
     document.getElementById('f-po').onsubmit = async (e) => {
@@ -795,7 +851,7 @@ function printPO(po, settings) {
 }
 
 /* =========================================================
-   3. PURCHASE RETURNS / DEBIT NOTES (SMOOTH INPUTS + SAVE FIX)
+   3. PURCHASE RETURNS / DEBIT NOTES (FIFO + SMOOTH INPUTS)
    ========================================================= */
 export async function renderPurchaseReturns(container) {
   const [allReturns, purchases, warehouses, settingsList] = await Promise.all([
