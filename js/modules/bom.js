@@ -8,7 +8,6 @@ import { Audit } from '../core/audit.js';
 const canMod = () => window.ERP?.canEditDelete ? window.ERP.canEditDelete() : true;
 const canCost = () => window.ERP?.canViewCost ? window.ERP.canViewCost() : false;
 
-// Reusable BOM Explosion Helper (Also imported by sales.js & purchases.js in Part 3)
 export function explodeBomComponents(bomProd, multiplierQty, allProducts, warehouses) {
   const qty = Math.max(1, Number(multiplierQty) || 1);
   return (bomProd.bom || []).map(comp => {
@@ -67,7 +66,6 @@ export async function renderBOM(container) {
   const bomProducts = products.filter(p => p.type === 'bom');
 
   container.innerHTML = `
-    <!-- Toolbar with Excel Import, Export & Configure -->
     <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
       <div class="flex flex-wrap gap-2">
         <button id="btn-new-bom" class="btn-primary"><i class="fa-solid fa-plus"></i> Add / Configure BOM</button>
@@ -81,7 +79,6 @@ export async function renderBOM(container) {
       <input id="bom-search" class="input-field w-52 text-xs" placeholder="Search BOM SKU, Name..." />
     </div>
 
-    <!-- BOM ITEMS IN CLEAN LIST VIEW (#11) -->
     <div class="card overflow-x-auto mb-6">
       <table class="w-full text-xs text-left">
         <thead class="bg-slate-50 border-b text-slate-600">
@@ -99,7 +96,6 @@ export async function renderBOM(container) {
       </table>
     </div>
 
-    <!-- Production & Disassembly History -->
     <div class="card p-4">
       <h3 class="font-bold text-sm mb-3">Production &amp; Unbundle Work Orders</h3>
       <div class="overflow-x-auto">
@@ -121,8 +117,8 @@ export async function renderBOM(container) {
                   <td class="p-2.5"><span class="badge ${pr.action === 'PRODUCE' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">${pr.action}</span> ${pr.crossLocation ? '<span class="badge bg-indigo-100 text-indigo-700">Cross-WH</span>' : ''}</td>
                   <td class="p-2.5 font-semibold">${pr.productName}</td>
                   <td class="p-2.5">${pr.warehouseName}</td>
-                  <td class="p-2.5 text-right font-bold" data-sort="${pr.qty}">${pr.qty}</td>
-                  ${canCost() ? `<td class="p-2.5 text-right" data-sort="${pr.totalCost}">${Utils.formatMoney(pr.totalCost)}</td>` : ''}
+                  <td class="p-2.5 text-right font-bold">${pr.qty}</td>
+                  ${canCost() ? `<td class="p-2.5 text-right">${Utils.formatMoney(pr.totalCost)}</td>` : ''}
                   <td class="p-2.5 text-right whitespace-nowrap space-x-1">
                     <button data-pr-wo="${pr.id}" class="btn-secondary text-[11px] py-1 px-2"><i class="fa-solid fa-print"></i></button>
                     ${canMod() ? `<button data-dl-wo="${pr.id}" class="text-rose-600 font-semibold px-1">Reverse &amp; Delete</button>` : ''}
@@ -139,11 +135,7 @@ export async function renderBOM(container) {
     const sets = Math.max(1, Number(qtyStr) || 0);
     if (!qtyStr || sets <= 0) return;
     const explodedItems = explodeBomComponents(bomProd, sets, products, warehouses);
-    window.ERP.pendingOrderExplosion = {
-      targetRoute,
-      bomName: `${bomProd.name} (${sets} set)`,
-      items: explodedItems
-    };
+    window.ERP.pendingOrderExplosion = { targetRoute, bomName: `${bomProd.name} (${sets} set)`, items: explodedItems };
     Utils.toast(`Loaded ${explodedItems.length} BOM components into ${targetRoute.toUpperCase()}!`, 'info');
     window.ERP.navigate(targetRoute);
   };
@@ -160,7 +152,7 @@ export async function renderBOM(container) {
           <div>
             <div class="font-mono font-bold text-purple-700">${bp.sku}</div>
             <h3 class="text-base font-extrabold text-slate-900">${bp.name}</h3>
-            <div class="text-slate-500 mt-0.5">Bottleneck Material: <strong>${cap.bottleneck}</strong></div>
+            <div class="text-slate-500 mt-0.5">Bottleneck: <strong>${cap.bottleneck}</strong></div>
           </div>
           <div class="text-right">
             <div class="text-[11px] font-bold text-indigo-900 uppercase">Cross-Location Max Producible</div>
@@ -168,27 +160,22 @@ export async function renderBOM(container) {
             <div class="text-slate-500">Finished Stock: <strong>${inStock} ${bp.unit}</strong></div>
           </div>
         </div>
-
         <div class="flex flex-wrap gap-2">
           ${warehouses.map(w => `<span class="badge bg-slate-100 text-slate-700">${w.name}: <strong class="ml-1 text-blue-700">${cap.perWh[w.id]} producible</strong></span>`).join('')}
         </div>
-
         <table class="w-full text-xs text-left border rounded-xl overflow-hidden">
           <thead class="bg-slate-50 border-b"><tr><th class="p-2">Component</th><th class="p-2 text-right">Qty / Set</th><th class="p-2 text-right">All-WH Stock</th><th class="p-2 text-right">Can Make</th>${canCost() ? `<th class="p-2 text-right">Line Cost</th>` : ''}</tr></thead>
           <tbody class="divide-y">
-            ${cap.details.map(c => `<tr><td class="p-2 font-semibold">${c.raw?.name || c.productId} <span class="text-slate-400">(${c.raw?.sku || ''})</span></td><td class="p-2 text-right">${c.qty} ${c.raw?.unit || ''}</td><td class="p-2 text-right font-bold">${c.allQty}</td><td class="p-2 text-right text-indigo-700 font-bold">${c.canMake}x</td>${canCost() ? `<td class="p-2 text-right">${Utils.formatMoney((c.raw?.cost || 0) * c.qty)}</td>` : ''}</tr>`).join('')}
+            ${cap.details.map(c => `<tr><td class="p-2 font-semibold">${c.raw?.name || c.productId} (${c.raw?.sku || ''})</td><td class="p-2 text-right">${c.qty} ${c.raw?.unit || ''}</td><td class="p-2 text-right font-bold">${c.allQty}</td><td class="p-2 text-right text-indigo-700 font-bold">${c.canMake}x</td>${canCost() ? `<td class="p-2 text-right">${Utils.formatMoney((c.raw?.cost || 0) * c.qty)}</td>` : ''}</tr>`).join('')}
           </tbody>
         </table>
-
-        ${canCost() ? `<div class="text-right font-bold text-slate-700">Material (${Utils.formatMoney(matCost)}) + Labor (${Utils.formatMoney(bp.laborCost || 0)}) = Unit BOM Cost: <span class="text-blue-700">${Utils.formatMoney(totalUnitCost)}</span></div>` : ''}
-
+        ${canCost() ? `<div class="text-right font-bold text-slate-700">Unit BOM Cost: <span class="text-blue-700">${Utils.formatMoney(totalUnitCost)}</span></div>` : ''}
         <div class="flex flex-wrap gap-2 justify-end pt-3 border-t">
           <button id="insp-bom-so" class="btn-primary text-xs"><i class="fa-solid fa-file-invoice-dollar"></i> Direct SO (Explode)</button>
           <button id="insp-bom-qt" class="btn-secondary text-xs"><i class="fa-solid fa-file-signature text-blue-600"></i> Direct Quote</button>
-          <button id="insp-bom-po" class="btn-secondary text-xs"><i class="fa-solid fa-cart-plus text-emerald-600"></i> Direct PO (Buy Parts)</button>
+          <button id="insp-bom-po" class="btn-secondary text-xs"><i class="fa-solid fa-cart-plus text-emerald-600"></i> Direct PO</button>
         </div>
-      </div>
-    `, 'lg');
+      </div>`, 'lg');
 
     document.getElementById('insp-bom-so').onclick = () => { Utils.closeModal(); triggerDirectOrder(bp, 'sales'); };
     document.getElementById('insp-bom-qt').onclick = () => { Utils.closeModal(); triggerDirectOrder(bp, 'quotations'); };
@@ -199,9 +186,8 @@ export async function renderBOM(container) {
     const q = document.getElementById('bom-search').value.trim().toLowerCase();
     const list = bomProducts.filter(bp => !q || `${bp.sku} ${bp.name}`.toLowerCase().includes(q));
     const tbody = document.getElementById('bom-tbody');
-
     tbody.innerHTML = !list.length
-      ? `<tr><td colspan="7" class="p-8 text-center text-slate-400">No BOM items configured. Click "Add / Configure BOM" or import via Excel.</td></tr>`
+      ? `<tr><td colspan="7" class="p-8 text-center text-slate-400">No BOM items configured.</td></tr>`
       : list.map(bp => {
           const cap = analyzeBomCapacity(bp, products, warehouses);
           const matCost = cap.details.reduce((s, c) => s + (Number(c.raw?.cost || 0) * Number(c.qty || 0)), 0);
@@ -209,31 +195,20 @@ export async function renderBOM(container) {
           const inStock = warehouses.reduce((s, w) => s + Number(bp.stock?.[w.id] || 0), 0);
           return `
             <tr class="clickable-row" data-insp-b="${bp.id}">
-              <td class="p-3">
-                <div class="font-bold text-slate-800">${bp.name}</div>
-                <div class="font-mono text-[11px] text-purple-700">${bp.sku} • Price: ${Utils.formatMoney(bp.price)}</div>
-              </td>
-              <td class="p-3 max-w-[240px]">
-                <div class="text-[11px] text-slate-600 truncate">${cap.details.map(c => `${c.raw?.name || c.productId} ×${c.qty}`).join(', ') || 'Empty'}</div>
-                <div class="text-[10px] text-slate-400">Bottleneck: ${cap.bottleneck}</div>
-              </td>
-              ${canCost() ? `<td class="p-3 text-right font-semibold" data-sort="${unitCost}">${Utils.formatMoney(unitCost)}</td>` : ''}
-              <td class="p-3 text-right font-bold" data-sort="${inStock}">${inStock} ${bp.unit}</td>
-              <td class="p-3 text-right" data-sort="${cap.crossMax}">
-                <span class="badge ${cap.crossMax > 0 ? 'bg-indigo-100 text-indigo-800' : 'bg-rose-100 text-rose-700'} text-xs font-bold">${cap.crossMax} ${bp.unit}</span>
-              </td>
+              <td class="p-3"><div class="font-bold text-slate-800">${bp.name}</div><div class="font-mono text-[11px] text-purple-700">${bp.sku} • ${Utils.formatMoney(bp.price)}</div></td>
+              <td class="p-3 max-w-[240px]"><div class="text-[11px] text-slate-600 truncate">${cap.details.map(c => `${c.raw?.name || c.productId} ×${c.qty}`).join(', ') || 'Empty'}</div><div class="text-[10px] text-slate-400">Bottleneck: ${cap.bottleneck}</div></td>
+              ${canCost() ? `<td class="p-3 text-right font-semibold">${Utils.formatMoney(unitCost)}</td>` : ''}
+              <td class="p-3 text-right font-bold">${inStock} ${bp.unit}</td>
+              <td class="p-3 text-right"><span class="badge ${cap.crossMax > 0 ? 'bg-indigo-100 text-indigo-800' : 'bg-rose-100 text-rose-700'} text-xs font-bold">${cap.crossMax} ${bp.unit}</span></td>
               <td class="p-3 whitespace-nowrap space-x-1">
-                <button data-dir-so="${bp.id}" class="px-2 py-1 bg-blue-600 text-white rounded text-[11px] font-semibold" title="Explode components directly to Sales Order">SO</button>
-                <button data-dir-qt="${bp.id}" class="px-2 py-1 bg-indigo-600 text-white rounded text-[11px] font-semibold" title="Explode components directly to Quotation">QT</button>
-                <button data-dir-po="${bp.id}" class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px] font-semibold" title="Order all BOM components via PO">PO</button>
+                <button data-dir-so="${bp.id}" class="px-2 py-1 bg-blue-600 text-white rounded text-[11px] font-semibold">SO</button>
+                <button data-dir-qt="${bp.id}" class="px-2 py-1 bg-indigo-600 text-white rounded text-[11px] font-semibold">QT</button>
+                <button data-dir-po="${bp.id}" class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px] font-semibold">PO</button>
               </td>
               <td class="p-3 text-right whitespace-nowrap space-x-1">
-                <button data-prod-b="${bp.id}" class="btn-secondary text-[11px] py-1 px-2" title="Produce Work Order"><i class="fa-solid fa-industry text-purple-600"></i></button>
+                <button data-prod-b="${bp.id}" class="btn-secondary text-[11px] py-1 px-2" title="Produce"><i class="fa-solid fa-industry text-purple-600"></i></button>
                 <button data-unb-b="${bp.id}" class="btn-secondary text-[11px] py-1 px-2" title="Unbundle"><i class="fa-solid fa-boxes-packing"></i></button>
-                ${canMod() ? `
-                  <button data-ed-b="${bp.id}" class="text-blue-600 font-semibold px-1">Edit</button>
-                  <button data-dl-b="${bp.id}" class="text-rose-600 px-1">Delete</button>
-                ` : ''}
+                ${canMod() ? `<button data-ed-b="${bp.id}" class="text-blue-600 font-semibold px-1">Edit</button><button data-dl-b="${bp.id}" class="text-rose-600 px-1">Delete</button>` : ''}
               </td>
             </tr>`;
         }).join('');
@@ -247,41 +222,26 @@ export async function renderBOM(container) {
     tbody.querySelectorAll('[data-ed-b]').forEach(b => b.onclick = () => openRecipeModal(products.find(x => x.id === b.dataset.edB), products, container));
     tbody.querySelectorAll('[data-dl-b]').forEach(b => b.onclick = async () => {
       const bp = products.find(x => x.id === b.dataset.dlB);
-      if (!bp) return;
-      if (confirm(`Remove BOM recipe from "${bp.name}"? (Click OK to remove BOM recipe and convert back to standard item)`)) {
-        bp.type = 'standard';
-        bp.bom = [];
-        bp.laborCost = 0;
-        await DB.save('products', bp);
-        await Audit.log('BOM_DELETED', 'bom', `Removed BOM recipe from ${bp.sku} - ${bp.name}`);
-        Utils.toast('BOM recipe removed!');
-        renderBOM(container);
+      if (bp && confirm(`Remove BOM recipe from "${bp.name}"?`)) {
+        bp.type = 'standard'; bp.bom = []; bp.laborCost = 0;
+        await DB.save('products', bp); Utils.toast('BOM removed!'); renderBOM(container);
       }
     });
   };
 
   document.getElementById('bom-search').oninput = drawBomList;
   document.getElementById('btn-new-bom').onclick = () => openRecipeModal(null, products, container);
-
-  // Excel Export (Flat BOM Recipe Format — Re-importable!)
   document.getElementById('btn-exp-bom').onclick = () => {
     const rows = [];
     bomProducts.forEach(bp => {
       const cap = analyzeBomCapacity(bp, products, warehouses);
       (bp.bom || []).forEach(c => {
         const raw = products.find(x => x.id === c.productId);
-        rows.push({
-          BOM_SKU: bp.sku, BOM_Name: bp.name, LaborCost: bp.laborCost || 0,
-          Component_SKU: raw?.sku || '', Component_Name: raw?.name || '', Qty: c.qty,
-          CrossWH_MaxProducible: cap.crossMax
-        });
+        rows.push({ BOM_SKU: bp.sku, BOM_Name: bp.name, LaborCost: bp.laborCost || 0, Component_SKU: raw?.sku || '', Component_Name: raw?.name || '', Qty: c.qty, CrossWH_MaxProducible: cap.crossMax });
       });
     });
     ExcelTool.exportJSON(rows, `BOM_Recipes_${Utils.today()}.xlsx`, 'BOM_Recipes');
   };
-
-  // Excel Import BOM Items (#11)
-  // Format columns: BOM_SKU, BOM_Name (optional if existing), Component_SKU, Qty, LaborCost (optional)
   document.getElementById('inp-imp-bom').onchange = (e) => {
     ExcelTool.importFile(e.target.files[0], async (rows) => {
       const allProds = await DB.getAll('products');
@@ -295,30 +255,21 @@ export async function renderBOM(container) {
         const raw = allProds.find(p => p.sku.toLowerCase() === compSku.toLowerCase());
         if (raw) grouped[bomSku].comps.push({ productId: raw.id, qty });
       }
-
-      let importedCount = 0;
+      let cnt = 0;
       for (const [bomSku, info] of Object.entries(grouped)) {
         if (!info.comps.length) continue;
         let target = allProds.find(p => p.sku.toLowerCase() === bomSku.toLowerCase());
         const matCost = info.comps.reduce((s, c) => s + (Number(allProds.find(x => x.id === c.productId)?.cost || 0) * c.qty), 0);
         if (!target) {
-          const stock = {};
-          warehouses.forEach(w => stock[w.id] = 0);
+          const stock = {}; warehouses.forEach(w => stock[w.id] = 0);
           target = { sku: bomSku, barcode: `885${Math.floor(1000000 + Math.random() * 9000000)}`, name: info.name, category: 'BOM', type: 'bom', unit: 'set', minStock: 5, price: Math.round((matCost + info.labor) * 1.3), stock, tierPrices: {} };
         }
-        target.type = 'bom';
-        target.bom = info.comps;
-        target.laborCost = info.labor;
-        target.cost = matCost + info.labor;
-        await DB.save('products', target);
-        importedCount++;
+        target.type = 'bom'; target.bom = info.comps; target.laborCost = info.labor; target.cost = matCost + info.labor;
+        await DB.save('products', target); cnt++;
       }
-      await Audit.log('BOM_IMPORT', 'bom', `Imported ${importedCount} BOM recipes via Excel`);
-      Utils.toast(`Imported ${importedCount} BOM items!`);
-      renderBOM(container);
+      Utils.toast(`Imported ${cnt} BOM items!`); renderBOM(container);
     });
   };
-
   document.getElementById('btn-exp-wo').onclick = () => ExcelTool.exportJSON(productions, `BOM_WorkOrders_${Utils.today()}.xlsx`, 'WorkOrders');
 
   container.querySelectorAll('[data-pr-wo]').forEach(b => b.onclick = () => {
@@ -326,16 +277,16 @@ export async function renderBOM(container) {
     Utils.printDocument({
       title: `BOM ${wo.action} ORDER`, docNo: wo.batchNo, date: wo.date, statusBadge: 'COMPLETED',
       partyTitle: 'BOM Product', partyName: `${wo.productName} (Qty: ${wo.qty})`,
-      partyMeta: `Target Warehouse: ${wo.warehouseName} | Cross-Location Pull: ${wo.crossLocation ? 'Yes' : 'No'}`,
+      partyMeta: `Target Warehouse: ${wo.warehouseName} | Cross-Location: ${wo.crossLocation ? 'Yes' : 'No'}`,
       bodyHTML: `<table><thead><tr><th>Component</th><th>Source Warehouse</th><th style="text-align:right;">Qty</th></tr></thead><tbody>${(wo.deductions || []).map(d => `<tr><td>${d.productName}</td><td>${d.warehouseName}</td><td style="text-align:right;">${d.qty}</td></tr>`).join('')}</tbody></table>`,
-      totalsHTML: canCost() ? `<div style="font-size:14px;font-weight:800;">Total FIFO Production Cost: ${Utils.formatMoney(wo.totalCost)}</div>` : '',
+      totalsHTML: canCost() ? `<div style="font-size:14px;font-weight:800;">Total FIFO Cost: ${Utils.formatMoney(wo.totalCost)}</div>` : '',
       settings, forceA4: true
     });
   });
 
   container.querySelectorAll('[data-dl-wo]').forEach(b => b.onclick = async () => {
     const wo = productions.find(x => x.id === b.dataset.dlWo);
-    if (!wo || !confirm(`Reverse FIFO & stock movements and delete Work Order ${wo.batchNo}?`)) return;
+    if (!wo || !confirm(`Reverse FIFO & stock and delete Work Order ${wo.batchNo}?`)) return;
     const allProds = await DB.getAll('products');
     const finished = allProds.find(p => p.id === wo.productId);
     const dir = wo.action === 'PRODUCE' ? 1 : -1;
@@ -352,13 +303,9 @@ export async function renderBOM(container) {
         await DB.save('products', raw);
       }
     }
-    if (wo.action === 'PRODUCE') {
-      await FIFO.removeByRef(wo.batchNo);
-      await FIFO.reverseConsumption(wo.fifoBreakdown || []);
-    }
+    if (wo.action === 'PRODUCE') { await FIFO.removeByRef(wo.batchNo); await FIFO.reverseConsumption(wo.fifoBreakdown || []); }
     await DB.remove('productions', wo.id);
-    Utils.toast(`Work Order ${wo.batchNo} reversed!`);
-    renderBOM(container);
+    Utils.toast(`Work Order ${wo.batchNo} reversed!`); renderBOM(container);
   });
 
   drawBomList();
@@ -370,63 +317,103 @@ function openRecipeModal(targetProd, allProducts, container) {
   let laborCost = Number(targetProd?.laborCost || 0);
 
   Utils.openModal('Configure BOM Recipe', `
-    <form id="f-bom-rec" class="space-y-3">
-      <div><label class="text-xs font-semibold">Finished / Bundle Product</label>
-        <select id="br-target" class="input-field" ${targetProd ? 'disabled' : ''}>
-          ${allProducts.map(p => `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}
-        </select>
+    <form id="f-bom-rec" class="space-y-3" novalidate>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div>
+          <label class="text-xs font-semibold block mb-1">Finished / Bundle Product</label>
+          <select id="br-target" class="input-field" ${targetProd ? 'disabled' : ''}>
+            ${allProducts.map(p => `<option value="${p.id}" ${p.id === selectedId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}
+          </select>
+        </div>
+        <div class="${canCost() ? '' : 'hidden'}">
+          <label class="text-xs font-semibold block mb-1">Labor / Overhead Cost per Unit</label>
+          <input id="br-labor" type="number" min="0" step="any" class="input-field" value="${laborCost}">
+        </div>
       </div>
-      <div class="${canCost() ? '' : 'hidden'}"><label class="text-xs font-semibold">Labor / Overhead Cost per Unit</label><input id="br-labor" type="number" min="0" class="input-field" value="${laborCost}"></div>
-      <div class="p-3 bg-purple-50 rounded-xl border border-purple-200 space-y-2">
+
+      <div class="p-3 bg-purple-50 rounded-xl border border-purple-200 space-y-2.5">
         <div class="flex justify-between items-center">
           <span class="text-xs font-bold text-purple-900">Components / Ingredients</span>
-          <button type="button" id="br-add" class="text-xs bg-purple-600 text-white px-2.5 py-1 rounded">+ Add Component</button>
+          <button type="button" id="br-add" class="btn-primary text-xs py-1 bg-purple-600"><i class="fa-solid fa-plus"></i> Add Component</button>
         </div>
-        <div id="br-rows" class="space-y-2"></div>
-        ${canCost() ? `<div id="br-cost" class="text-xs font-bold text-right text-purple-900 pt-2 border-t border-purple-200"></div>` : ''}
+        <div class="border rounded-lg bg-white overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-purple-100/60 border-b text-purple-900">
+              <tr><th class="p-2 min-w-[240px]">Component Material</th><th class="p-2 w-28 text-center">Qty Required</th><th class="p-2 w-10"></th></tr>
+            </thead>
+            <tbody id="br-rows" class="divide-y"></tbody>
+          </table>
+        </div>
+        ${canCost() ? `<div id="br-cost" class="text-xs font-bold text-right text-purple-900 pt-1"></div>` : ''}
       </div>
-      <div class="flex justify-end gap-2 pt-2"><button type="submit" class="btn-primary">Save BOM Recipe</button></div>
-    </form>
-  `);
 
-  const drawRows = () => {
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="window.ERP.closeModal()" class="btn-secondary">${i18n.t('cancel')}</button>
+        <button type="submit" class="btn-primary"><i class="fa-solid fa-floppy-disk"></i> Save BOM Recipe</button>
+      </div>
+    </form>
+  `, 'lg');
+
+  const updateCostOnly = () => {
+    if (!canCost()) return;
+    const matCost = bomList.reduce((s, b) => s + (Number(allProducts.find(x => x.id === b.productId)?.cost || 0) * Number(b.qty || 0)), 0);
+    const lCost = Number(document.getElementById('br-labor').value || 0);
+    const el = document.getElementById('br-cost');
+    if (el) el.textContent = `Auto-Calculated Unit Cost: ${Utils.formatMoney(matCost + lCost)}`;
+  };
+
+  const renderRows = () => {
     const tid = document.getElementById('br-target').value;
     const rawOpts = allProducts.filter(x => x.id !== tid);
-    const wrap = document.getElementById('br-rows');
-    wrap.innerHTML = bomList.map((b, idx) => `
-      <div class="flex gap-2 items-center">
-        <select data-bp="${idx}" class="input-field flex-1 text-xs">
-          ${rawOpts.map(x => `<option value="${x.id}" ${x.id === b.productId ? 'selected' : ''}>${x.name} (${x.sku})</option>`).join('')}
-        </select>
-        <input type="number" step="0.01" min="0.01" data-bq="${idx}" class="input-field w-20 text-xs" value="${b.qty}">
-        <button type="button" data-brm="${idx}" class="text-rose-600"><i class="fa-solid fa-trash"></i></button>
-      </div>`).join('');
-    if (canCost()) {
-      const matCost = bomList.reduce((s, b) => s + (Number(allProducts.find(x => x.id === b.productId)?.cost || 0) * Number(b.qty || 0)), 0);
-      const lCost = Number(document.getElementById('br-labor').value || 0);
-      document.getElementById('br-cost').textContent = `Auto-Calculated Unit Cost: ${Utils.formatMoney(matCost + lCost)}`;
-    }
-    wrap.querySelectorAll('[data-bp]').forEach(el => el.onchange = () => { bomList[el.dataset.bp].productId = el.value; drawRows(); });
-    wrap.querySelectorAll('[data-bq]').forEach(el => el.oninput = () => { bomList[el.dataset.bq].qty = Number(el.value); drawRows(); });
-    wrap.querySelectorAll('[data-brm]').forEach(el => el.onclick = () => { bomList.splice(el.dataset.brm, 1); drawRows(); });
+    const tbody = document.getElementById('br-rows');
+    tbody.innerHTML = !bomList.length
+      ? `<tr><td colspan="3" class="p-4 text-center text-slate-400">Click "+ Add Component" to add materials.</td></tr>`
+      : bomList.map((b, idx) => `
+          <tr>
+            <td class="p-2">
+              <select data-bp="${idx}" class="input-field line-prod-select text-xs">
+                ${rawOpts.map(x => `<option value="${x.id}" ${x.id === b.productId ? 'selected' : ''}>${x.name} (${x.sku})</option>`).join('')}
+              </select>
+            </td>
+            <td class="p-2">
+              <input type="number" step="any" min="0.01" data-bq="${idx}" class="input-field line-qty-input text-xs mx-auto" value="${b.qty}">
+            </td>
+            <td class="p-2 text-center">
+              <button type="button" data-brm="${idx}" class="text-rose-600 p-1"><i class="fa-solid fa-trash"></i></button>
+            </td>
+          </tr>`).join('');
+
+    tbody.querySelectorAll('[data-bp]').forEach(el => el.onchange = () => { bomList[el.dataset.bp].productId = el.value; updateCostOnly(); });
+    tbody.querySelectorAll('[data-bq]').forEach(el => el.oninput = () => { bomList[el.dataset.bq].qty = Number(el.value) || 0; updateCostOnly(); });
+    tbody.querySelectorAll('[data-brm]').forEach(el => el.onclick = () => { bomList.splice(el.dataset.brm, 1); renderRows(); });
+    updateCostOnly();
   };
-  drawRows();
-  document.getElementById('br-labor').oninput = drawRows;
+
+  renderRows();
+  document.getElementById('br-labor').oninput = updateCostOnly;
   document.getElementById('br-add').onclick = () => {
     const tid = document.getElementById('br-target').value;
     const first = allProducts.find(x => x.id !== tid);
-    if (first) { bomList.push({ productId: first.id, qty: 1 }); drawRows(); }
+    if (first) { bomList.push({ productId: first.id, qty: 1 }); renderRows(); }
   };
 
   document.getElementById('f-bom-rec').onsubmit = async (e) => {
     e.preventDefault();
-    const tid = document.getElementById('br-target').value;
-    const prod = allProducts.find(x => x.id === tid);
-    const lCost = Number(document.getElementById('br-labor').value || 0);
-    const matCost = bomList.reduce((s, b) => s + (Number(allProducts.find(x => x.id === b.productId)?.cost || 0) * Number(b.qty || 0)), 0);
-    prod.type = 'bom'; prod.bom = bomList; prod.laborCost = lCost; prod.cost = matCost + lCost;
-    await DB.save('products', prod);
-    Utils.closeModal(); Utils.toast('BOM saved!'); renderBOM(container);
+    try {
+      const tid = document.getElementById('br-target').value;
+      const prod = allProducts.find(x => x.id === tid);
+      if (!prod) return Utils.toast('Select a product', 'error');
+      const cleanBom = bomList.filter(b => b.productId && Number(b.qty) > 0).map(b => ({ productId: b.productId, qty: Number(b.qty) }));
+      if (!cleanBom.length) return Utils.toast('Add at least one component with qty > 0', 'error');
+      const lCost = Number(document.getElementById('br-labor').value || 0);
+      const matCost = cleanBom.reduce((s, b) => s + (Number(allProducts.find(x => x.id === b.productId)?.cost || 0) * b.qty), 0);
+      prod.type = 'bom'; prod.bom = cleanBom; prod.laborCost = lCost; prod.cost = matCost + lCost;
+      await DB.save('products', prod);
+      await Audit.log('BOM_SAVED', 'bom', `Saved BOM for ${prod.sku} (${cleanBom.length} components)`);
+      Utils.closeModal(); Utils.toast('BOM Recipe saved!'); renderBOM(container);
+    } catch (err) {
+      Utils.toast(`Save failed: ${err.message}`, 'error');
+    }
   };
 }
 
@@ -435,7 +422,7 @@ function openWorkOrderModal(action, bomProd, allProducts, warehouses, container)
   const cap = analyzeBomCapacity(bomProd, allProducts, warehouses);
 
   Utils.openModal(`${isProduce ? 'Produce BOM Work Order' : 'Unbundle BOM'}: ${bomProd.name}`, `
-    <form id="f-wo" class="space-y-3">
+    <form id="f-wo" class="space-y-3" novalidate>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-xs font-semibold">Target Warehouse</label><select id="wo-wh" class="input-field">${warehouses.map(w => `<option value="${w.id}">${w.name}</option>`).join('')}</select></div>
         <div><label class="text-xs font-semibold">Quantity (${bomProd.unit})</label><input id="wo-qty" type="number" min="1" value="1" class="input-field" required /></div>
@@ -484,52 +471,55 @@ function openWorkOrderModal(action, bomProd, allProducts, warehouses, container)
 
   document.getElementById('f-wo').onsubmit = async (e) => {
     e.preventDefault();
-    const wh = warehouses.find(w => w.id === document.getElementById('wo-wh').value);
-    const qty = Number(document.getElementById('wo-qty').value);
-    const batchNo = Utils.genDocNo(isProduce ? 'WO' : 'UNB');
-    let deductions = [], fifoBreakdown = [], totalCost = 0, crossLocation = false;
+    try {
+      const wh = warehouses.find(w => w.id === document.getElementById('wo-wh').value);
+      const qty = Math.max(1, Number(document.getElementById('wo-qty').value) || 0);
+      const batchNo = Utils.genDocNo(isProduce ? 'WO' : 'UNB');
+      let deductions = [], fifoBreakdown = [], totalCost = 0, crossLocation = false;
 
-    if (isProduce) {
-      crossLocation = document.getElementById('wo-cross').checked;
-      const plan = planPulls(wh.id, qty, crossLocation);
-      if (plan.shortages.length) return Utils.toast(`Shortage: ${plan.shortages[0]}`, 'error');
-      deductions = plan.deductions;
-
-      for (const d of deductions) {
-        const raw = allProducts.find(x => x.id === d.productId);
-        raw.stock[d.warehouseId] = Number(raw.stock[d.warehouseId] || 0) - d.qty;
-        await DB.save('products', raw);
-        const fRes = await FIFO.consume({ productId: raw.id, warehouseId: d.warehouseId, qty: d.qty, fallbackCost: d.fallbackCost });
-        totalCost += fRes.totalCost;
-        fifoBreakdown.push(...fRes.breakdown);
-      }
-      totalCost += (Number(bomProd.laborCost || 0) * qty);
-      bomProd.stock = bomProd.stock || {};
-      bomProd.stock[wh.id] = Number(bomProd.stock[wh.id] || 0) + qty;
-      bomProd.cost = Math.round(totalCost / qty);
-      await DB.save('products', bomProd);
-      await FIFO.addLayer({ productId: bomProd.id, warehouseId: wh.id, qty, unitCost: totalCost / qty, refNo: batchNo, source: 'BOM_PRODUCE' });
-    } else {
-      if (Number(bomProd.stock?.[wh.id] || 0) < qty) return Utils.toast('Insufficient finished stock', 'error');
-      bomProd.stock[wh.id] -= qty;
-      await DB.save('products', bomProd);
-      await FIFO.consume({ productId: bomProd.id, warehouseId: wh.id, qty, fallbackCost: bomProd.cost });
-      for (const c of (bomProd.bom || [])) {
-        const raw = allProducts.find(x => x.id === c.productId);
-        if (raw) {
-          const addQ = Number(c.qty) * qty;
-          raw.stock = raw.stock || {};
-          raw.stock[wh.id] = Number(raw.stock[wh.id] || 0) + addQ;
+      if (isProduce) {
+        crossLocation = document.getElementById('wo-cross').checked;
+        const plan = planPulls(wh.id, qty, crossLocation);
+        if (plan.shortages.length) return Utils.toast(`Shortage: ${plan.shortages[0]}`, 'error');
+        deductions = plan.deductions;
+        for (const d of deductions) {
+          const raw = allProducts.find(x => x.id === d.productId);
+          raw.stock[d.warehouseId] = Number(raw.stock[d.warehouseId] || 0) - d.qty;
           await DB.save('products', raw);
-          await FIFO.addLayer({ productId: raw.id, warehouseId: wh.id, qty: addQ, unitCost: raw.cost || 0, refNo: batchNo, source: 'BOM_UNBUNDLE' });
-          deductions.push({ productId: raw.id, productName: raw.name, warehouseId: wh.id, warehouseName: wh.name, qty: addQ });
+          const fRes = await FIFO.consume({ productId: raw.id, warehouseId: d.warehouseId, qty: d.qty, fallbackCost: d.fallbackCost });
+          totalCost += fRes.totalCost;
+          fifoBreakdown.push(...fRes.breakdown);
         }
+        totalCost += (Number(bomProd.laborCost || 0) * qty);
+        bomProd.stock = bomProd.stock || {};
+        bomProd.stock[wh.id] = Number(bomProd.stock[wh.id] || 0) + qty;
+        bomProd.cost = Math.round(totalCost / qty);
+        await DB.save('products', bomProd);
+        await FIFO.addLayer({ productId: bomProd.id, warehouseId: wh.id, qty, unitCost: totalCost / qty, refNo: batchNo, source: 'BOM_PRODUCE' });
+      } else {
+        if (Number(bomProd.stock?.[wh.id] || 0) < qty) return Utils.toast('Insufficient finished stock', 'error');
+        bomProd.stock[wh.id] -= qty;
+        await DB.save('products', bomProd);
+        await FIFO.consume({ productId: bomProd.id, warehouseId: wh.id, qty, fallbackCost: bomProd.cost });
+        for (const c of (bomProd.bom || [])) {
+          const raw = allProducts.find(x => x.id === c.productId);
+          if (raw) {
+            const addQ = Number(c.qty) * qty;
+            raw.stock = raw.stock || {};
+            raw.stock[wh.id] = Number(raw.stock[wh.id] || 0) + addQ;
+            await DB.save('products', raw);
+            await FIFO.addLayer({ productId: raw.id, warehouseId: wh.id, qty: addQ, unitCost: raw.cost || 0, refNo: batchNo, source: 'BOM_UNBUNDLE' });
+            deductions.push({ productId: raw.id, productName: raw.name, warehouseId: wh.id, warehouseName: wh.name, qty: addQ });
+          }
+        }
+        totalCost = Number(bomProd.cost || 0) * qty;
       }
-      totalCost = Number(bomProd.cost || 0) * qty;
-    }
 
-    await DB.save('productions', { batchNo, date: Utils.today(), action, crossLocation, productId: bomProd.id, productName: bomProd.name, warehouseId: wh.id, warehouseName: wh.name, qty, totalCost, deductions, fifoBreakdown });
-    await Audit.log(`BOM_${action}`, 'bom', `${batchNo}: ${qty}x ${bomProd.name}`);
-    Utils.closeModal(); Utils.toast(`${batchNo} completed!`); renderBOM(container);
+      await DB.save('productions', { batchNo, date: Utils.today(), action, crossLocation, productId: bomProd.id, productName: bomProd.name, warehouseId: wh.id, warehouseName: wh.name, qty, totalCost, deductions, fifoBreakdown });
+      await Audit.log(`BOM_${action}`, 'bom', `${batchNo}: ${qty}x ${bomProd.name}`);
+      Utils.closeModal(); Utils.toast(`${batchNo} completed!`); renderBOM(container);
+    } catch (err) {
+      Utils.toast(`Error: ${err.message}`, 'error');
+    }
   };
 }
