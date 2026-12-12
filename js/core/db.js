@@ -29,6 +29,19 @@ const DEFAULT_DATA = {
       headerNote: 'Thank you for your business!',
       footerNote: 'Thank you for partnering with SmartBiz Enterprise Co., Ltd.',
       termsText: '1. Please verify items upon delivery.\n2. Payment is due as per agreed payment terms.'
+    },
+    barcodeConfig: {
+      labelWidthMm: 50,
+      labelHeightMm: 30,
+      columns: 3,
+      gapXMm: 4,
+      gapYMm: 4,
+      pageMarginMm: 5,
+      barcodeHeightPx: 32,
+      fontSizePx: 10,
+      showCompany: true,
+      showPrice: true,
+      showSku: true
     }
   }],
   warehouses: [
@@ -36,17 +49,13 @@ const DEFAULT_DATA = {
     { id: 'wh_shop', code: 'YGN-DT', name: 'Downtown Showroom', location: 'Pabedan Township,\nYangon', phone: '09-77445566' },
     { id: 'wh_mdy', code: 'MDY-BR', name: 'Mandalay Branch', location: 'Chanayethazan Township,\nMandalay', phone: '09-77889900' }
   ],
-  // 3-Layer Product Categories (Level 1 -> Level 2 -> Level 3)
   productCategories: [
     { id: 'cat_1', name: 'Food & Beverage', level: 1, parentId: '' },
     { id: 'cat_1_1', name: 'Coffee & Tea', level: 2, parentId: 'cat_1' },
     { id: 'cat_1_1_1', name: 'Roasted Beans', level: 3, parentId: 'cat_1_1' },
     { id: 'cat_1_1_2', name: 'Gift Sets (BOM)', level: 3, parentId: 'cat_1_1' },
     { id: 'cat_1_2', name: 'Dairy & Creamers', level: 2, parentId: 'cat_1' },
-    { id: 'cat_1_2_1', name: 'Condensed Milk', level: 3, parentId: 'cat_1_2' },
-    { id: 'cat_2', name: 'Hardware & Solar', level: 1, parentId: '' },
-    { id: 'cat_2_1', name: 'Solar Energy', level: 2, parentId: 'cat_2' },
-    { id: 'cat_2_1_1', name: 'Solar Panels', level: 3, parentId: 'cat_2_1' }
+    { id: 'cat_1_2_1', name: 'Condensed Milk', level: 3, parentId: 'cat_1_2' }
   ],
   expenseCategories: [
     { id: 'ec_1', name: 'Rent & Warehouse', code: 'EXP-RENT', active: true },
@@ -120,14 +129,13 @@ const DEFAULT_DATA = {
     {
       id: 'e1', email: 'admin@smartbiz.com', name: 'Admin Owner', phone: '09-799001122',
       tier: 'Owner / Admin', department: 'Management', commissionPct: 0, active: true,
-      canEditDelete: true, viewCostPrice: true, viewPnL: true, viewGPMargin: true,
-      permissions: ['all']
+      canEditDelete: true, viewCostPrice: true, viewPnL: true, viewGPMargin: true, permissions: ['all']
     },
     {
       id: 'e2', email: 'sales@smartbiz.com', name: 'Sales Executive', phone: '09-799001124',
       tier: 'Sales Staff', department: 'Sales', commissionPct: 3.5, active: true,
       canEditDelete: false, viewCostPrice: false, viewPnL: false, viewGPMargin: false,
-      permissions: ['dashboard','sales','quotations','deliveries','customers','consignment']
+      permissions: ['dashboard', 'sales', 'quotations', 'deliveries', 'customers', 'consignment']
     }
   ],
   fifoLayers: [],
@@ -145,13 +153,25 @@ const DEFAULT_DATA = {
   auditLogs: []
 };
 
-// In-Memory Session Cache + LocalStorage Snapshot (Zero Redundant Firestore Reads)
+function sanitizeForFirestore(val) {
+  if (val === undefined) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (Array.isArray(val)) return val.map(v => sanitizeForFirestore(v));
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (v !== undefined) out[k] = sanitizeForFirestore(v);
+    }
+    return out;
+  }
+  return val;
+}
+
 const memCache = new Map();
-const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes local cache TTL
+const CACHE_TTL_MS = 1000 * 60 * 30;
 
 export const DB = {
   stats: { serverReads: 0, cacheHits: 0 },
-
   _cacheKey(col) { return `erp_v12_${col}`; },
   _tsKey(col) { return `erp_v12_ts_${col}`; },
 
@@ -161,13 +181,10 @@ export const DB = {
   },
 
   async getAll(colName, forceRefresh = false) {
-    // 1. Instant In-Memory Hit (0 Server Reads)
     if (!forceRefresh && memCache.has(colName)) {
       this.stats.cacheHits++;
       return JSON.parse(JSON.stringify(memCache.get(colName)));
     }
-
-    // 2. LocalStorage Warm Cache Hit (0 Server Reads for Firebase within TTL)
     const rawLocal = localStorage.getItem(this._cacheKey(colName));
     const ts = Number(localStorage.getItem(this._tsKey(colName)) || 0);
     if (!USE_FIREBASE) {
@@ -176,7 +193,6 @@ export const DB = {
       memCache.set(colName, data);
       return JSON.parse(JSON.stringify(data));
     }
-
     if (!forceRefresh && rawLocal && (Date.now() - ts) < CACHE_TTL_MS) {
       const data = JSON.parse(rawLocal);
       memCache.set(colName, data);
@@ -184,8 +200,6 @@ export const DB = {
       this.updateSyncBadge();
       return JSON.parse(JSON.stringify(data));
     }
-
-    // 3. Single Cloud Fetch & Populate Cache
     const snap = await getDocs(collection(firestore, colName));
     this.stats.serverReads += Math.max(1, snap.docs.length);
     let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -202,14 +216,13 @@ export const DB = {
   },
 
   async save(colName, item) {
-    if (!item.id) item.id = `${colName.slice(0, 3)}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const copy = JSON.parse(JSON.stringify(item));
+    const cleanId = String(item.id || `${colName.slice(0, 3)}_${Date.now()}_${Math.floor(Math.random() * 1000)}`).replace(/[\/#?[\]]/g, '_');
+    const copy = sanitizeForFirestore({ ...item, id: cleanId });
 
     if (USE_FIREBASE) {
       await setDoc(doc(firestore, colName, copy.id), copy, { merge: true });
     }
 
-    // Write-through directly into Memory & LocalStorage Cache (No re-read needed!)
     const list = memCache.has(colName) ? memCache.get(colName) : await this.getAll(colName);
     const idx = list.findIndex(x => x.id === copy.id);
     if (idx >= 0) list[idx] = copy; else list.push(copy);
@@ -223,7 +236,7 @@ export const DB = {
 
   async remove(colName, id) {
     if (USE_FIREBASE) {
-      await deleteDoc(doc(firestore, colName, id));
+      await deleteDoc(doc(firestore, colName, String(id)));
     }
     const list = (memCache.has(colName) ? memCache.get(colName) : await this.getAll(colName)).filter(x => x.id !== id);
     memCache.set(colName, list);
@@ -235,16 +248,13 @@ export const DB = {
 
   clearCache() {
     memCache.clear();
-    Object.keys(localStorage).forEach(k => {
-      if (k.startsWith('erp_v12_ts_')) localStorage.removeItem(k);
-    });
+    Object.keys(localStorage).forEach(k => { if (k.startsWith('erp_v12_ts_')) localStorage.removeItem(k); });
   },
 
   async forceSyncAll() {
     if (!USE_FIREBASE) return;
     this.clearCache();
-    const coreCols = Object.keys(DEFAULT_DATA);
-    await Promise.all(coreCols.map(c => this.getAll(c, true)));
+    await Promise.all(Object.keys(DEFAULT_DATA).map(c => this.getAll(c, true)));
     this.updateSyncBadge();
   }
 };
