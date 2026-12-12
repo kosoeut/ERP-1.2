@@ -1,0 +1,223 @@
+:root {
+  --font-main: 'Inter', 'Noto Sans Myanmar', sans-serif;
+  --brand-primary: #2563eb;
+}
+
+body { font-family: var(--font-main); line-height: 1.6; }
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+
+/* =====================================================
+   MAIN MENU vs SUB MENU VISUAL HIERARCHY (EN & MYANMAR)
+   ===================================================== */
+.nav-group {
+  margin-bottom: 0.35rem;
+}
+
+/* Main Category Header: Larger, Bolder, Distinct Background */
+.nav-group-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.62rem 0.85rem;
+  border-radius: 0.6rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.nav-group-btn:hover {
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #ffffff;
+}
+.nav-group-btn.open {
+  background: rgba(37, 99, 235, 0.22);
+  border-color: rgba(59, 130, 246, 0.4);
+  color: #ffffff;
+}
+.nav-group-btn i.grp-ico {
+  color: #60a5fa;
+  font-size: 0.95rem;
+}
+
+/* Sub-Menu Container: Indented with Left Vertical Guide Line */
+.nav-group-items {
+  margin-left: 0.85rem;
+  padding-left: 0.65rem;
+  margin-top: 0.25rem;
+  border-left: 2px solid #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-group-items.hidden { display: none !important; }
+
+/* Sub-Menu Item: Clearly Smaller & Lighter than Main Category */
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.42rem 0.7rem;
+  border-radius: 0.45rem;
+  font-size: 0.79rem;
+  font-weight: 500;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.nav-item:hover { background: rgba(255, 255, 255, 0.07); color: #f1f5f9; }
+.nav-item.active {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.4);
+}
+.nav-item i { font-size: 0.75rem; opacity: 0.85; }
+
+/* Modern Cards, KPIs & Clickable Rows */
+.card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.9rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+.kpi-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.9rem;
+  padding: 0.95rem 1.05rem;
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+.kpi-card.interactive { cursor: pointer; }
+.kpi-card.interactive:hover {
+  transform: translateY(-2px);
+  border-color: #93c5fd;
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.09);
+}
+.kpi-card.active-filter {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+tr.clickable-row { cursor: pointer; transition: background 0.12s; }
+tr.clickable-row:hover { background-color: #eff6ff !important; }
+
+/* Sortable Table Headers */
+th.sortable-th {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+th.sortable-th:hover { background: #e2e8f0; color: #0f172a; }
+th.sortable-th .sort-ind { margin-left: 4px; font-size: 0.65rem; opacity: 0.45; }
+th.sortable-th.sort-asc .sort-ind,
+th.sortable-th.sort-desc .sort-ind { opacity: 1; color: #2563eb; }
+
+/* Tabs */
+.tab-btn {
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.tab-btn:hover { background: #f1f5f9; color: #0f172a; }
+.tab-btn.active { background: #2563eb !important; color: #ffffff !important; box-shadow: 0 2px 6px rgba(37, 99, 235, 0.3); }
+
+/* Inputs, Paragraph Textareas & Buttons */
+input.input-field, select.input-field, textarea.input-field, .input-field {
+  display: block;
+  width: 100%;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 0.5rem;
+  padding: 0.48rem 0.72rem;
+  font-size: 0.84rem;
+  background-color: #ffffff !important;
+  color: #0f172a;
+}
+textarea.input-field {
+  min-height: 68px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.input-field:focus {
+  outline: none;
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+button.btn-primary, a.btn-primary, .btn-primary {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  padding: 0.48rem 0.95rem;
+  border-radius: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+button.btn-primary:hover, .btn-primary:hover { background-color: #1d4ed8 !important; }
+
+button.btn-secondary, label.btn-secondary, .btn-secondary {
+  background-color: #f8fafc !important;
+  color: #334155 !important;
+  padding: 0.48rem 0.9rem;
+  border-radius: 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: 1px solid #cbd5e1 !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+button.btn-secondary:hover, label.btn-secondary:hover, .btn-secondary:hover { background-color: #e2e8f0 !important; }
+
+button.btn-danger, .btn-danger {
+  background-color: #dc2626 !important;
+  color: #ffffff !important;
+  padding: 0.45rem 0.85rem;
+  border-radius: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.brand-logo-login { max-height: 64px; max-width: 220px; width: auto; height: auto; object-fit: contain; }
+.brand-logo-sidebar { width: 100%; height: 100%; object-fit: contain; background: #fff; padding: 3px; border-radius: 0.5rem; }
+.prod-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 0.45rem; border: 1px solid #e2e8f0; background: #f8fafc; }
+
+/* E-Signature Canvas */
+.esign-pad {
+  border: 2px dashed #94a3b8;
+  border-radius: 0.75rem;
+  background: #ffffff;
+  touch-action: none;
+  cursor: crosshair;
+}
