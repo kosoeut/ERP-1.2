@@ -2,10 +2,9 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-// Firebase ချိတ်ဆက်ရန် true ပြောင်းပြီး အောက်ပါ Key များကို အစားထိုးပါ
 export const USE_FIREBASE = true;
 
-const firebaseConfig = {
+export const firebaseConfig = {
   apiKey: "AIzaSyB4tfOSoM-Pz1MKeNlFjZXRfCqeqHt1U7A",
   authDomain: "shops-list-4cd16.firebaseapp.com",
   projectId: "shops-list-4cd16",
@@ -22,11 +21,4 @@ if (USE_FIREBASE) {
   auth = getAuth(app);
 }
 
-export const firebaseConfig = {
-  apiKey: "AIzaSyB4tfOSoM-Pz1MKeNlFjZXRfCqeqHt1U7A",
-  authDomain: "shops-list-4cd16.firebaseapp.com",
-  projectId: "shops-list-4cd16",
-  storageBucket: "shops-list-4cd16.firebasestorage.app",
-  messagingSenderId: "879076902571",
-  appId: "1:879076902571:web:06e363caeb74791a3c99ee"
-};
+export { app, firestore, auth };
