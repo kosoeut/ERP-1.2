@@ -200,10 +200,11 @@ export const DB = {
       this.updateSyncBadge();
       return JSON.parse(JSON.stringify(data));
     }
+    const CLOUD_SETUP_FALLBACKS = ['settings', 'warehouses', 'paymentMethods', 'taxTiers', 'paymentTerms', 'customerTiers', 'expenseCategories'];
     const snap = await getDocs(collection(firestore, colName));
     this.stats.serverReads += Math.max(1, snap.docs.length);
     let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    if (docs.length === 0 && DEFAULT_DATA[colName]?.length) {
+    if (docs.length === 0 && CLOUD_SETUP_FALLBACKS.includes(colName) && DEFAULT_DATA[colName]?.length) {
       docs = JSON.parse(JSON.stringify(DEFAULT_DATA[colName]));
     }
     memCache.set(colName, docs);
