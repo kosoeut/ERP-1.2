@@ -1,15 +1,27 @@
 import { USE_FIREBASE, firestore } from '../config/firebase-config.js';
 import { collection, getDocs, doc, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+// Only these structural config collections use safe defaults when Firestore is completely empty.
+// Business master & transaction collections (products, customers, suppliers, sales, etc.) NEVER show demo data in Cloud mode.
+const CLOUD_SETUP_FALLBACKS = [
+  'settings',
+  'warehouses',
+  'paymentMethods',
+  'taxTiers',
+  'paymentTerms',
+  'customerTiers',
+  'expenseCategories'
+];
+
 const DEFAULT_DATA = {
   settings: [{
     id: 'main',
-    companyName: 'SmartBiz Enterprise Co., Ltd',
-    phone: '09-799001122',
-    email: 'info@smartbiz.com',
-    address: 'No. 123, Pyay Road,\nKamayut Township, Yangon, Myanmar',
-    taxId: 'TIN-100234567',
-    bankInfo: 'KBZ Bank: 0123-4567-8901\nAYA Bank: 9876-5432-1098',
+    companyName: 'My Company',
+    phone: '',
+    email: '',
+    address: '',
+    taxId: '',
+    bankInfo: '',
     logoUrl: '',
     baseCurrency: 'MMK',
     currencies: [
@@ -27,7 +39,7 @@ const DEFAULT_DATA = {
       showBankInfo: true,
       showSignatures: true,
       headerNote: 'Thank you for your business!',
-      footerNote: 'Thank you for partnering with SmartBiz Enterprise Co., Ltd.',
+      footerNote: 'Thank you for your business.',
       termsText: '1. Please verify items upon delivery.\n2. Payment is due as per agreed payment terms.'
     },
     barcodeConfig: {
@@ -45,17 +57,12 @@ const DEFAULT_DATA = {
     }
   }],
   warehouses: [
-    { id: 'wh_ygn', code: 'YGN-HQ', name: 'Yangon Main Warehouse', location: 'Hlaing Tharyar Industrial Zone,\nYangon', phone: '09-77112233' },
-    { id: 'wh_shop', code: 'YGN-DT', name: 'Downtown Showroom', location: 'Pabedan Township,\nYangon', phone: '09-77445566' },
-    { id: 'wh_mdy', code: 'MDY-BR', name: 'Mandalay Branch', location: 'Chanayethazan Township,\nMandalay', phone: '09-77889900' }
+    { id: 'wh_main', code: 'MAIN', name: 'Main Warehouse', location: '', phone: '' }
   ],
   productCategories: [
     { id: 'cat_1', name: 'Food & Beverage', level: 1, parentId: '' },
     { id: 'cat_1_1', name: 'Coffee & Tea', level: 2, parentId: 'cat_1' },
-    { id: 'cat_1_1_1', name: 'Roasted Beans', level: 3, parentId: 'cat_1_1' },
-    { id: 'cat_1_1_2', name: 'Gift Sets (BOM)', level: 3, parentId: 'cat_1_1' },
-    { id: 'cat_1_2', name: 'Dairy & Creamers', level: 2, parentId: 'cat_1' },
-    { id: 'cat_1_2_1', name: 'Condensed Milk', level: 3, parentId: 'cat_1_2' }
+    { id: 'cat_1_1_1', name: 'Roasted Beans', level: 3, parentId: 'cat_1_1' }
   ],
   expenseCategories: [
     { id: 'ec_1', name: 'Rent & Warehouse', code: 'EXP-RENT', active: true },
@@ -67,15 +74,14 @@ const DEFAULT_DATA = {
   ],
   paymentMethods: [
     { id: 'pm_cash', name: 'Cash', type: 'Cash', accountNo: '-', active: true },
-    { id: 'pm_kpay', name: 'KBZPay', type: 'Mobile Wallet', accountNo: '09-799001122', active: true },
-    { id: 'pm_wave', name: 'WavePay', type: 'Mobile Wallet', accountNo: '09-799001122', active: true },
-    { id: 'pm_bank', name: 'KBZ Bank Transfer', type: 'Bank', accountNo: '0123-4567-8901', active: true },
+    { id: 'pm_kpay', name: 'KBZPay', type: 'Mobile Wallet', accountNo: '', active: true },
+    { id: 'pm_wave', name: 'WavePay', type: 'Mobile Wallet', accountNo: '', active: true },
+    { id: 'pm_bank', name: 'Bank Transfer', type: 'Bank', accountNo: '', active: true },
     { id: 'pm_cred', name: 'Credit Account', type: 'Credit', accountNo: 'A/R-A/P', active: true }
   ],
   taxTiers: [
     { id: 'tx_0', name: 'Tax Exempt (0%)', rate: 0, inclusive: false, active: true },
-    { id: 'tx_5', name: 'Commercial Tax (5%)', rate: 5, inclusive: false, active: true },
-    { id: 'tx_10', name: 'Special Goods Tax (10%)', rate: 10, inclusive: false, active: true }
+    { id: 'tx_5', name: 'Commercial Tax (5%)', rate: 5, inclusive: false, active: true }
   ],
   paymentTerms: [
     { id: 'pt_cod', name: 'Due on Receipt / COD', days: 0, note: 'Pay immediately upon delivery' },
@@ -89,53 +95,28 @@ const DEFAULT_DATA = {
     { id: 'ct_gld', name: 'Gold', discountPct: 10, minSpend: 2000000 },
     { id: 'ct_vip', name: 'VIP Wholesale', discountPct: 15, minSpend: 5000000 }
   ],
+  // Demo records below are ONLY used when USE_FIREBASE = false (Local Demo Mode)
   products: [
     {
       id: 'p1', sku: 'RAW-COF', barcode: '8851001001', name: 'Roasted Coffee Beans (1kg)', image: '',
       catL1: 'cat_1', catL2: 'cat_1_1', catL3: 'cat_1_1_1', category: 'Food & Beverage > Coffee & Tea > Roasted Beans',
       type: 'standard', unit: 'kg', cost: 25000, price: 35000, minStock: 10,
       tierPrices: { ct_slv: 33500, ct_gld: 31500, ct_vip: 29500 },
-      stock: { wh_ygn: 50, wh_shop: 12, wh_mdy: 20 }, bom: [], laborCost: 0
-    },
-    {
-      id: 'p2', sku: 'RAW-MLK', barcode: '8851001002', name: 'Condensed Milk (Can)', image: '',
-      catL1: 'cat_1', catL2: 'cat_1_2', catL3: 'cat_1_2_1', category: 'Food & Beverage > Dairy & Creamers > Condensed Milk',
-      type: 'standard', unit: 'can', cost: 2500, price: 3500, minStock: 20,
-      tierPrices: { ct_vip: 3000 },
-      stock: { wh_ygn: 14, wh_shop: 30, wh_mdy: 40 }, bom: [], laborCost: 0
-    },
-    {
-      id: 'p3', sku: 'FIN-BOX', barcode: '8851001003', name: 'Premium Coffee Gift Box (BOM)', image: '',
-      catL1: 'cat_1', catL2: 'cat_1_1', catL3: 'cat_1_1_2', category: 'Food & Beverage > Coffee & Tea > Gift Sets (BOM)',
-      type: 'bom', unit: 'box', cost: 32000, price: 48000, minStock: 5,
-      tierPrices: { ct_gld: 44000, ct_vip: 41000 },
-      stock: { wh_ygn: 8, wh_shop: 4, wh_mdy: 2 },
-      bom: [{ productId: 'p1', qty: 1 }, { productId: 'p2', qty: 2 }], laborCost: 2000
+      stock: { wh_main: 50 }, bom: [], laborCost: 0
     }
   ],
   customers: [
-    { id: 'c1', code: 'CUST-001', name: 'Walk-in Customer', phone: '-', email: '', address: 'Yangon', tierId: 'ct_reg', paymentTermId: 'pt_cod', totalSpent: 0 },
-    { id: 'c2', code: 'CUST-002', name: 'U Kyaw Min (Shwe Cafe)', phone: '09-5123456', email: 'shwe@cafe.mm', address: 'No. 45, Kabar Aye Pagoda Rd,\nBahan, Yangon', tierId: 'ct_gld', paymentTermId: 'pt_n15', totalSpent: 2500000 }
+    { id: 'c1', code: 'CUST-001', name: 'Walk-in Customer', phone: '-', email: '', address: '', tierId: 'ct_reg', paymentTermId: 'pt_cod', totalSpent: 0 }
   ],
   suppliers: [
-    { id: 's1', code: 'SUP-001', name: 'Shan Highland Coffee Co.', contact: 'U Ba', phone: '09-2011223', email: 'sales@shancoffee.mm', address: 'Block 4, Pyin Oo Lwin,\nMandalay Region', paymentTermId: 'pt_n15' },
-    { id: 's2', code: 'SUP-002', name: 'Asia Dairy Imports', contact: 'Daw Mya', phone: '09-7788990', email: 'orders@asiadairy.mm', address: 'Botahtaung Port Area,\nYangon', paymentTermId: 'pt_n30' }
+    { id: 's1', code: 'SUP-001', name: 'Default Supplier', contact: '', phone: '', email: '', address: '', paymentTermId: 'pt_cod' }
   ],
-  promotions: [
-    { id: 'pr1', code: 'NEWYEAR10', name: 'New Year Special 10% Off', type: 'percent', value: 10, minSpend: 30000, active: true, startDate: '2026-01-01', endDate: '2026-12-31' },
-    { id: 'pr2', code: 'SAVE5000', name: 'Instant 5,000 Ks Off', type: 'fixed', value: 5000, minSpend: 50000, active: true, startDate: '2026-01-01', endDate: '2026-12-31' }
-  ],
+  promotions: [],
   employees: [
     {
-      id: 'e1', email: 'admin@smartbiz.com', name: 'Admin Owner', phone: '09-799001122',
+      id: 'e1', email: 'admin@smartbiz.com', name: 'Admin Owner', phone: '',
       tier: 'Owner / Admin', department: 'Management', commissionPct: 0, active: true,
       canEditDelete: true, viewCostPrice: true, viewPnL: true, viewGPMargin: true, permissions: ['all']
-    },
-    {
-      id: 'e2', email: 'sales@smartbiz.com', name: 'Sales Executive', phone: '09-799001124',
-      tier: 'Sales Staff', department: 'Sales', commissionPct: 3.5, active: true,
-      canEditDelete: false, viewCostPrice: false, viewPnL: false, viewGPMargin: false,
-      permissions: ['dashboard', 'sales', 'quotations', 'deliveries', 'customers', 'consignment']
     }
   ],
   fifoLayers: [],
@@ -167,13 +148,26 @@ function sanitizeForFirestore(val) {
   return val;
 }
 
+const CACHE_PREFIX = USE_FIREBASE ? 'erp_v12_cloud_' : 'erp_v12_local_';
+const TS_PREFIX = USE_FIREBASE ? 'erp_v12_cloud_ts_' : 'erp_v12_local_ts_';
+const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes warm cache to minimize Firestore reads
 const memCache = new Map();
-const CACHE_TTL_MS = 1000 * 60 * 30;
+
+// Auto-purge legacy demo-polluted cache keys when switching to clean Cloud mode
+if (USE_FIREBASE) {
+  try {
+    Object.keys(localStorage).forEach(k => {
+      if (k.startsWith('erp_v12_') && !k.startsWith('erp_v12_cloud_')) {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch (_) {}
+}
 
 export const DB = {
   stats: { serverReads: 0, cacheHits: 0 },
-  _cacheKey(col) { return `erp_v12_${col}`; },
-  _tsKey(col) { return `erp_v12_ts_${col}`; },
+  _cacheKey(col) { return `${CACHE_PREFIX}${col}`; },
+  _tsKey(col) { return `${TS_PREFIX}${col}`; },
 
   updateSyncBadge() {
     const el = document.getElementById('sync-badge');
@@ -181,18 +175,24 @@ export const DB = {
   },
 
   async getAll(colName, forceRefresh = false) {
+    // 1. In-Memory Session Cache (0 Server Reads)
     if (!forceRefresh && memCache.has(colName)) {
       this.stats.cacheHits++;
       return JSON.parse(JSON.stringify(memCache.get(colName)));
     }
+
     const rawLocal = localStorage.getItem(this._cacheKey(colName));
     const ts = Number(localStorage.getItem(this._tsKey(colName)) || 0);
+
+    // Local Demo Mode (only when USE_FIREBASE = false)
     if (!USE_FIREBASE) {
       let data = rawLocal ? JSON.parse(rawLocal) : JSON.parse(JSON.stringify(DEFAULT_DATA[colName] || []));
       if (!rawLocal) localStorage.setItem(this._cacheKey(colName), JSON.stringify(data));
       memCache.set(colName, data);
       return JSON.parse(JSON.stringify(data));
     }
+
+    // 2. Warm LocalStorage Cloud Cache within TTL (0 Server Reads)
     if (!forceRefresh && rawLocal && (Date.now() - ts) < CACHE_TTL_MS) {
       const data = JSON.parse(rawLocal);
       memCache.set(colName, data);
@@ -200,13 +200,17 @@ export const DB = {
       this.updateSyncBadge();
       return JSON.parse(JSON.stringify(data));
     }
-    const CLOUD_SETUP_FALLBACKS = ['settings', 'warehouses', 'paymentMethods', 'taxTiers', 'paymentTerms', 'customerTiers', 'expenseCategories'];
+
+    // 3. Fetch Directly from Firebase Cloud Firestore
     const snap = await getDocs(collection(firestore, colName));
     this.stats.serverReads += Math.max(1, snap.docs.length);
     let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+    // Only populate essential config dropdowns if Firestore collection is empty; NEVER inject demo products/customers/suppliers
     if (docs.length === 0 && CLOUD_SETUP_FALLBACKS.includes(colName) && DEFAULT_DATA[colName]?.length) {
       docs = JSON.parse(JSON.stringify(DEFAULT_DATA[colName]));
     }
+
     memCache.set(colName, docs);
     try {
       localStorage.setItem(this._cacheKey(colName), JSON.stringify(docs));
@@ -224,7 +228,8 @@ export const DB = {
       await setDoc(doc(firestore, colName, copy.id), copy, { merge: true });
     }
 
-    const list = memCache.has(colName) ? memCache.get(colName) : await this.getAll(colName);
+    const current = memCache.has(colName) ? memCache.get(colName) : await this.getAll(colName);
+    const list = [...current];
     const idx = list.findIndex(x => x.id === copy.id);
     if (idx >= 0) list[idx] = copy; else list.push(copy);
     memCache.set(colName, list);
@@ -239,7 +244,8 @@ export const DB = {
     if (USE_FIREBASE) {
       await deleteDoc(doc(firestore, colName, String(id)));
     }
-    const list = (memCache.has(colName) ? memCache.get(colName) : await this.getAll(colName)).filter(x => x.id !== id);
+    const current = memCache.has(colName) ? memCache.get(colName) : await this.getAll(colName);
+    const list = current.filter(x => x.id !== id);
     memCache.set(colName, list);
     try {
       localStorage.setItem(this._cacheKey(colName), JSON.stringify(list));
@@ -249,7 +255,13 @@ export const DB = {
 
   clearCache() {
     memCache.clear();
-    Object.keys(localStorage).forEach(k => { if (k.startsWith('erp_v12_ts_')) localStorage.removeItem(k); });
+    try {
+      Object.keys(localStorage).forEach(k => {
+        if (k.startsWith(CACHE_PREFIX) || k.startsWith(TS_PREFIX)) {
+          localStorage.removeItem(k);
+        }
+      });
+    } catch (_) {}
   },
 
   async forceSyncAll() {
