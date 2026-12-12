@@ -1,4 +1,5 @@
 import { DB } from '../core/db.js';
+import { FIFO } from '../core/fifo.js';
 import { i18n } from '../core/i18n.js';
 import { Utils } from '../core/utils.js';
 import { ExcelTool } from '../core/excel.js';
@@ -16,6 +17,101 @@ const STATUS_STYLE = {
   Failed: 'bg-rose-100 text-rose-700'
 };
 
+// Shared Two-Way Sync Helper: Reverses stock, FIFO & rolls back linked Sales Order deliveredQty/status
+export async function deleteDeliveryWithSync(delivery) {
+  if (!delivery) return null;
+  let updatedSaleInfo = null;
+
+  // 1. Restore warehouse stock for all items in this delivery waybill
+  const delItems = delivery.items || [];
+  if (delItems.length > 0) {
+    const allProds = await DB.getAll('products');
+    for (const it of delItems) {
+      const qty = Number(it.qty || 0);
+      if (qty <= 0 || !it.productId || !it.warehouseId) continue;
+      const p = allProds.find(x => x.id === it.productId);
+      if (p) {
+        p.stock = p.stock || {};
+        p.stock[it.warehouseId] = Number(p.stock[it.warehouseId] || 0) + qty;
+        await DB.save('products', p);
+      }
+    }
+  }
+
+  // 2. Reverse exact FIFO consumption for this delivery batch
+  if (Array.isArray(delivery.fifoBreakdown) && delivery.fifoBreakdown.length > 0) {
+    await FIFO.reverseConsumption(delivery.fifoBreakdown);
+  } else if (delItems.length > 0) {
+    // Legacy delivery fallback: restore FIFO layer using item unit cost
+    for (const it of delItems) {
+      const qty = Number(it.qty || 0);
+      if (qty > 0 && it.productId && it.warehouseId) {
+        await FIFO.addLayer({
+          productId: it.productId, warehouseId: it.warehouseId,
+          qty, unitCost: Number(it.cost || 0),
+          date: delivery.date || Utils.today(),
+          refNo: `REV-${delivery.deliveryNo}`, source: 'DELIVERY_DELETED'
+        });
+      }
+    }
+  }
+
+  // 3. Roll back linked Sales Order's deliveredQty & recalculate deliveryStatus
+  if (delivery.refDocNo) {
+    const sales = await DB.getAll('sales');
+    const sale = sales.find(s => s.invoiceNo === delivery.refDocNo);
+    if (sale && Array.isArray(sale.items)) {
+      sale.items = sale.items.map(i => ({
+        ...i,
+        deliveredQty: i.deliveredQty !== undefined ? Number(i.deliveredQty) : Number(i.qty || 0)
+      }));
+
+      for (const di of delItems) {
+        let toRollback = Number(di.qty || 0);
+        if (toRollback <= 0) continue;
+
+        // Prefer exact lineIndex match if present
+        if (di.lineIndex !== undefined && sale.items[di.lineIndex] && sale.items[di.lineIndex].productId === di.productId) {
+          const line = sale.items[di.lineIndex];
+          const dec = Math.min(Number(line.deliveredQty || 0), toRollback);
+          line.deliveredQty = Math.max(0, Number(line.deliveredQty || 0) - dec);
+          toRollback -= dec;
+        }
+
+        // Fallback match by productId + warehouseId, then productId
+        if (toRollback > 0) {
+          for (const line of sale.items) {
+            if (toRollback <= 0) break;
+            if (line.productId === di.productId && (!di.warehouseId || line.warehouseId === di.warehouseId || Number(line.deliveredQty || 0) > 0)) {
+              const dec = Math.min(Number(line.deliveredQty || 0), toRollback);
+              line.deliveredQty = Math.max(0, Number(line.deliveredQty || 0) - dec);
+              toRollback -= dec;
+            }
+          }
+        }
+      }
+
+      const orderedTotal = sale.items.reduce((a, i) => a + Number(i.qty || 0), 0);
+      const deliveredTotal = sale.items.reduce((a, i) => a + Number(i.deliveredQty || 0), 0);
+      sale.deliveryStatus = deliveredTotal <= 0 ? 'Pending' : (deliveredTotal >= orderedTotal ? 'Delivered' : 'Partial');
+      if (Number(delivery.fifoCogs || 0) > 0) {
+        sale.fifoCogs = Math.max(0, Number(sale.fifoCogs || 0) - Number(delivery.fifoCogs));
+      }
+
+      await DB.save('sales', sale);
+      updatedSaleInfo = { invoiceNo: sale.invoiceNo, status: sale.deliveryStatus, deliveredTotal, orderedTotal };
+    }
+  }
+
+  // 4. Delete the delivery record
+  await DB.remove('deliveries', delivery.id);
+  await Audit.log(
+    'DELIVERY_DELETED', 'deliveries',
+    `Deleted ${delivery.deliveryNo}${updatedSaleInfo ? ` -> Rolled back ${updatedSaleInfo.invoiceNo} to${updatedSaleInfo.status} (${updatedSaleInfo.deliveredTotal}/${updatedSaleInfo.orderedTotal})` : ''}`
+  );
+  return updatedSaleInfo;
+}
+
 function buildStepBar(stepIdx) {
   return STEPS.map((st, idx) => {
     const cls = stepIdx >= idx ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-400';
@@ -27,9 +123,9 @@ function buildManifestRows(items) {
   if (!items || !items.length) {
     return '<tr><td colspan="3" class="p-3 text-slate-400 text-center">No manifest lines attached</td></tr>';
   }
-  return items.map(i => {
-    return '<tr><td class="p-2 font-semibold">' + (i.name || '') + '</td><td class="p-2"><span class="badge bg-slate-100">' + (i.warehouseName || '-') + '</span></td><td class="p-2 text-right font-bold">' + (i.qty || 0) + '</td></tr>';
-  }).join('');
+  return items.map(i =>
+    '<tr><td class="p-2 font-semibold">' + (i.name || '') + '</td><td class="p-2"><span class="badge bg-slate-100">' + (i.warehouseName || '-') + '</span></td><td class="p-2 text-right font-bold">' + (i.qty || 0) + '</td></tr>'
+  ).join('');
 }
 
 export async function renderDeliveries(container) {
@@ -65,7 +161,7 @@ export async function renderDeliveries(container) {
           <option value="">All Statuses</option>
           ${[...STEPS, 'Failed'].map(s => `<option value="${s}">${s}</option>`).join('')}
         </select>
-        <input id="del-q" class="input-field w-48 text-xs" placeholder="Search DO, AWB, Driver..." />
+        <input id="del-q" class="input-field w-48 text-xs" placeholder="Search DO, AWB, Ref INV..." />
       </div>
     </div>
 
@@ -74,8 +170,8 @@ export async function renderDeliveries(container) {
         <thead class="bg-slate-50 border-b text-slate-600">
           <tr>
             <th class="p-3">Waybill / DO (Click for Status)</th>
-            <th class="p-3">Date / Ref</th>
-            <th class="p-3">Customer / Address</th>
+            <th class="p-3">Date / Ref SO</th>
+            <th class="p-3">Customer / Items</th>
             <th class="p-3">Method / Driver</th>
             <th class="p-3">Step Status</th>
             <th class="p-3">POD / E-Sign</th>
@@ -87,10 +183,29 @@ export async function renderDeliveries(container) {
     </div>
   `;
 
+  const handleDelete = async (d) => {
+    if (!d) return;
+    const msg = d.refDocNo
+      ? `Delete Delivery ${d.deliveryNo}?\n\n• Warehouse stock will be restored\n• Linked Sales Order (${d.refDocNo}) delivered qty & status will be rolled back automatically.`
+      : `Delete Delivery ${d.deliveryNo} and restore warehouse stock?`;
+    if (!confirm(msg)) return;
+    try {
+      const info = await deleteDeliveryWithSync(d);
+      Utils.closeModal();
+      Utils.toast(info
+        ? `Deleted ${d.deliveryNo} • ${info.invoiceNo} is now ${info.status} (${info.deliveredTotal}/${info.orderedTotal})`
+        : `Deleted ${d.deliveryNo} & stock restored!`);
+      renderDeliveries(container);
+    } catch (err) {
+      Utils.toast('Delete failed: ' + err.message, 'error');
+    }
+  };
+
   const openDeliveryInspector = (d) => {
     if (!d) return;
     const stepIdx = STEPS.indexOf(d.status);
     const nextStep = stepIdx >= 0 && stepIdx < STEPS.length - 1 ? STEPS[stepIdx + 1] : null;
+    const linkedSale = sales.find(s => s.invoiceNo === d.refDocNo);
     const sigHtml = d.signatureData
       ? '<div class="bg-slate-50 border rounded-lg p-2 text-center"><img src="' + d.signatureData + '" class="max-h-28 mx-auto object-contain" /><div class="text-[11px] text-slate-500 mt-1">Signed by: <strong>' + (d.receiverName || '-') + '</strong> (' + (d.deliveredAt || '') + ')</div></div>'
       : '<p class="text-slate-400 italic py-4 text-center">Not signed yet — click "E-Sign / POD" below.</p>';
@@ -98,8 +213,6 @@ export async function renderDeliveries(container) {
       ? '<a href="' + d.podPhoto + '" target="_blank" class="block bg-slate-50 border rounded-lg p-2 text-center"><img src="' + d.podPhoto + '" class="max-h-28 mx-auto object-contain rounded" /></a>'
       : '<p class="text-slate-400 italic py-4 text-center">No POD photo attached yet.</p>';
     const notesHtml = d.notes ? '<div class="p-3 bg-slate-50 rounded-xl border"><strong>Dispatch Remarks:</strong><br/>' + Utils.nl2br(d.notes) + '</div>' : '';
-    const nextBtnHtml = nextStep ? '<button id="insp-d-adv" class="btn-secondary text-xs"><i class="fa-solid fa-forward-step text-blue-600"></i> Mark ' + nextStep + '</button>' : '';
-    const editBtnHtml = canMod() ? '<button id="insp-d-ed" class="btn-secondary text-xs"><i class="fa-solid fa-pen"></i> Edit</button>' : '';
 
     Utils.openModal('360° Delivery & Waybill Status — ' + d.deliveryNo, `
       <div class="space-y-4 text-xs">
@@ -113,39 +226,36 @@ export async function renderDeliveries(container) {
             <div class="text-slate-700 mt-1">${Utils.nl2br(d.address || 'Showroom Pickup')}</div>
           </div>
           <div class="space-y-1">
-            <div class="text-[10px] font-bold uppercase text-slate-400">Logistics &amp; Tracking</div>
+            <div class="text-[10px] font-bold uppercase text-slate-400">Logistics &amp; Linked Sales Order</div>
             <div>Waybill / AWB: <strong class="font-mono text-blue-700">${d.trackingNo || d.deliveryNo}</strong></div>
-            <div>Ref Invoice: <strong class="font-mono">${d.refDocNo || '-'}</strong> • Method: <strong>${d.method || '-'}</strong></div>
-            <div>Driver: <strong>${d.driverName || 'Unassigned'}</strong> | Pieces: <strong>${d.pieces || 1}</strong> | Weight: <strong>${d.weightKg || '-'} kg</strong></div>
-            <div>Fee: <strong>${Utils.formatMoney(d.deliveryFee || 0)}</strong> | COD Due: <strong class="text-rose-600">${Utils.formatMoney(d.codAmount || 0)}</strong></div>
+            <div>Ref SO: <strong class="font-mono">${d.refDocNo || 'Standalone'}</strong> ${linkedSale ? '<span class="badge bg-blue-100 text-blue-700 ml-1">SO: ' + (linkedSale.deliveryStatus || 'Delivered') + '</span>' : ''}</div>
+            <div>Method: <strong>${d.method || '-'}</strong> | Driver: <strong>${d.driverName || 'Unassigned'}</strong></div>
+            <div>Pieces: <strong>${d.pieces || 1}</strong> | Fee: <strong>${Utils.formatMoney(d.deliveryFee || 0)}</strong> | COD: <strong class="text-rose-600">${Utils.formatMoney(d.codAmount || 0)}</strong></div>
           </div>
         </div>
 
         <div class="border rounded-xl overflow-x-auto">
           <table class="w-full text-xs text-left">
-            <thead class="bg-slate-50 border-b"><tr><th class="p-2">Item Description</th><th class="p-2">Pickup Location</th><th class="p-2 text-right">Qty</th></tr></thead>
+            <thead class="bg-slate-50 border-b"><tr><th class="p-2">Item Dispatched</th><th class="p-2">Pickup Location</th><th class="p-2 text-right">Qty</th></tr></thead>
             <tbody class="divide-y">${buildManifestRows(d.items)}</tbody>
           </table>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div class="card p-3">
-            <div class="font-bold text-slate-700 mb-2"><i class="fa-solid fa-signature text-blue-600 mr-1"></i> Customer E-Signature</div>
-            ${sigHtml}
-          </div>
-          <div class="card p-3">
-            <div class="font-bold text-slate-700 mb-2"><i class="fa-solid fa-camera text-emerald-600 mr-1"></i> Attached POD Photo</div>
-            ${photoHtml}
-          </div>
+          <div class="card p-3"><div class="font-bold text-slate-700 mb-2"><i class="fa-solid fa-signature text-blue-600 mr-1"></i> Customer E-Signature</div>${sigHtml}</div>
+          <div class="card p-3"><div class="font-bold text-slate-700 mb-2"><i class="fa-solid fa-camera text-emerald-600 mr-1"></i> Attached POD Photo</div>${photoHtml}</div>
         </div>
 
         ${notesHtml}
 
-        <div class="flex flex-wrap justify-end gap-2 pt-3 border-t">
-          ${nextBtnHtml}
-          <button id="insp-d-pod" class="btn-primary text-xs bg-emerald-600"><i class="fa-solid fa-signature"></i> E-Sign / POD Photo</button>
-          <button id="insp-d-wb" class="btn-primary text-xs bg-amber-500"><i class="fa-solid fa-barcode"></i> Print DHL Waybill</button>
-          ${editBtnHtml}
+        <div class="flex flex-wrap justify-between gap-2 pt-3 border-t">
+          <div>${canMod() ? '<button id="insp-d-del" class="btn-danger text-xs"><i class="fa-solid fa-trash"></i> Delete &amp; Rollback SO/Stock</button>' : ''}</div>
+          <div class="flex flex-wrap gap-2">
+            ${nextStep ? '<button id="insp-d-adv" class="btn-secondary text-xs"><i class="fa-solid fa-forward-step text-blue-600"></i> Mark ' + nextStep + '</button>' : ''}
+            <button id="insp-d-pod" class="btn-primary text-xs bg-emerald-600"><i class="fa-solid fa-signature"></i> E-Sign / POD</button>
+            <button id="insp-d-wb" class="btn-primary text-xs bg-amber-500"><i class="fa-solid fa-barcode"></i> DHL Waybill</button>
+            ${canMod() ? '<button id="insp-d-ed" class="btn-secondary text-xs"><i class="fa-solid fa-pen"></i> Edit</button>' : ''}
+          </div>
         </div>
       </div>
     `, 'xl');
@@ -163,7 +273,10 @@ export async function renderDeliveries(container) {
     }
     document.getElementById('insp-d-pod').onclick = () => { Utils.closeModal(); openPODModal(d); };
     document.getElementById('insp-d-wb').onclick = () => Utils.printDHLWaybill(d, settings);
-    if (canMod()) document.getElementById('insp-d-ed').onclick = () => { Utils.closeModal(); openDeliveryModal(d); };
+    if (canMod()) {
+      document.getElementById('insp-d-ed').onclick = () => { Utils.closeModal(); openDeliveryModal(d); };
+      document.getElementById('insp-d-del').onclick = () => handleDelete(d);
+    }
   };
 
   const openPODModal = (d) => {
@@ -175,15 +288,11 @@ export async function renderDeliveries(container) {
     Utils.openModal('Customer POD (E-Sign & Photo) — ' + d.deliveryNo, `
       <form id="f-pod" class="space-y-4" novalidate>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div><label class="text-xs font-semibold">Receiver Full Name *</label><input id="pod-rec" class="input-field" value="${d.receiverName || d.customerName || ''}" required></div>
+          <div><label class="text-xs font-semibold">Receiver Full Name *</label><input id="pod-rec" class="input-field" value="${d.receiverName || d.customerName || ''}"></div>
           <div><label class="text-xs font-semibold">Delivery Outcome</label>
-            <select id="pod-st" class="input-field">
-              <option value="Delivered" selected>Delivered Successfully</option>
-              <option value="Failed">Failed / Reschedule</option>
-            </select>
+            <select id="pod-st" class="input-field"><option value="Delivered" selected>Delivered Successfully</option><option value="Failed">Failed / Reschedule</option></select>
           </div>
         </div>
-
         <div class="space-y-1.5">
           <div class="flex justify-between items-center">
             <label class="text-xs font-bold text-slate-700"><i class="fa-solid fa-pen-nib text-blue-600 mr-1"></i> Customer E-Signature</label>
@@ -191,7 +300,6 @@ export async function renderDeliveries(container) {
           </div>
           <canvas id="esign-canvas" width="560" height="170" class="esign-pad w-full h-40"></canvas>
         </div>
-
         <div class="p-3 bg-slate-50 rounded-xl border flex flex-wrap items-center gap-4">
           <div id="pod-img-prev" class="w-24 h-20 rounded-lg bg-white border flex items-center justify-center overflow-hidden shrink-0">${previewHtml}</div>
           <div class="flex-1 space-y-1.5">
@@ -202,7 +310,6 @@ export async function renderDeliveries(container) {
             </div>
           </div>
         </div>
-
         <div><label class="text-xs font-semibold">Completion Remarks (Paragraph)</label><textarea id="pod-note" rows="2" class="input-field">${d.notes || ''}</textarea></div>
         <div class="flex justify-end gap-2 pt-2 border-t">
           <button type="button" onclick="window.ERP.closeModal()" class="btn-secondary">${i18n.t('cancel')}</button>
@@ -213,54 +320,37 @@ export async function renderDeliveries(container) {
 
     const canvas = document.getElementById('esign-canvas');
     const ctx = canvas.getContext('2d');
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     let drawing = false, hasDrawn = false;
-
     if (d.signatureData) {
       const img = new Image();
       img.onload = () => ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       img.src = d.signatureData;
     }
-
     const getPos = (evt) => {
       const rect = canvas.getBoundingClientRect();
       const touch = evt.touches ? evt.touches[0] : evt;
-      return {
-        x: (touch.clientX - rect.left) * (canvas.width / rect.width),
-        y: (touch.clientY - rect.top) * (canvas.height / rect.height)
-      };
+      return { x: (touch.clientX - rect.left) * (canvas.width / rect.width), y: (touch.clientY - rect.top) * (canvas.height / rect.height) };
     };
     const startDraw = (e) => { e.preventDefault(); drawing = true; hasDrawn = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
     const moveDraw = (e) => { if (!drawing) return; e.preventDefault(); const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
     const stopDraw = () => { drawing = false; };
-
-    canvas.addEventListener('mousedown', startDraw);
-    canvas.addEventListener('mousemove', moveDraw);
-    window.addEventListener('mouseup', stopDraw);
-    canvas.addEventListener('touchstart', startDraw, { passive: false });
-    canvas.addEventListener('touchmove', moveDraw, { passive: false });
-    canvas.addEventListener('touchend', stopDraw);
+    canvas.addEventListener('mousedown', startDraw); canvas.addEventListener('mousemove', moveDraw); window.addEventListener('mouseup', stopDraw);
+    canvas.addEventListener('touchstart', startDraw, { passive: false }); canvas.addEventListener('touchmove', moveDraw, { passive: false }); canvas.addEventListener('touchend', stopDraw);
 
     document.getElementById('btn-clr-sig').onclick = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); hasDrawn = false; d.signatureData = ''; };
     document.getElementById('pod-photo-file').onchange = async (e) => {
       podPhotoData = await Utils.compressImage(e.target.files[0], 640, 0.72);
       document.getElementById('pod-img-prev').innerHTML = '<img src="' + podPhotoData + '" class="w-full h-full object-cover" />';
     };
-    document.getElementById('pod-photo-clr').onclick = () => {
-      podPhotoData = '';
-      document.getElementById('pod-img-prev').innerHTML = '<i class="fa-solid fa-camera text-slate-300 text-2xl"></i>';
-    };
+    document.getElementById('pod-photo-clr').onclick = () => { podPhotoData = ''; document.getElementById('pod-img-prev').innerHTML = '<i class="fa-solid fa-camera text-slate-300 text-2xl"></i>'; };
 
     document.getElementById('f-pod').onsubmit = async (e) => {
       e.preventDefault();
       try {
         const rec = document.getElementById('pod-rec').value.trim();
         if (!rec) return Utils.toast('Enter Receiver Name', 'error');
-        d.receiverName = rec;
-        d.status = document.getElementById('pod-st').value;
+        d.receiverName = rec; d.status = document.getElementById('pod-st').value;
         d.deliveredAt = new Date().toISOString().replace('T', ' ').slice(0, 16);
         d.notes = document.getElementById('pod-note').value.trim();
         if (hasDrawn) d.signatureData = canvas.toDataURL('image/png');
@@ -268,9 +358,7 @@ export async function renderDeliveries(container) {
         await DB.save('deliveries', d);
         await Audit.log('DELIVERY_POD_SIGNED', 'deliveries', d.deliveryNo + ' signed by ' + d.receiverName);
         Utils.closeModal(); Utils.toast('POD & E-Signature saved!'); renderDeliveries(container);
-      } catch (err) {
-        Utils.toast('Save failed: ' + err.message, 'error');
-      }
+      } catch (err) { Utils.toast('Save failed: ' + err.message, 'error'); }
     };
   };
 
@@ -282,23 +370,16 @@ export async function renderDeliveries(container) {
       status: 'Pending', driverName: '', pieces: 1, weightKg: 1, deliveryFee: 0, codAmount: 0,
       receiverName: '', notes: '', items: []
     };
-    const saleOpts = sales.slice().reverse().map(s => {
-      const sel = s.invoiceNo === d.refDocNo ? 'selected' : '';
-      return '<option value="' + s.invoiceNo + '" ' + sel + '>' + s.invoiceNo + ' (' + s.customerName + ')</option>';
-    }).join('');
-    const statusOpts = [...STEPS, 'Failed'].map(s => {
-      const sel = s === d.status ? 'selected' : '';
-      return '<option value="' + s + '" ' + sel + '>' + s + '</option>';
-    }).join('');
-    const methods = ['Company Delivery Van', 'Courier / Express', 'Self-Pickup', 'Cross-Location Pickup'];
-    const methOpts = methods.map(m => '<option value="' + m + '" ' + (m === d.method ? 'selected' : '') + '>' + m + '</option>').join('');
+    const saleOpts = sales.slice().reverse().map(s => '<option value="' + s.invoiceNo + '" ' + (s.invoiceNo === d.refDocNo ? 'selected' : '') + '>' + s.invoiceNo + ' (' + s.customerName + ')</option>').join('');
+    const statusOpts = [...STEPS, 'Failed'].map(s => '<option value="' + s + '" ' + (s === d.status ? 'selected' : '') + '>' + s + '</option>').join('');
+    const methOpts = ['Company Delivery Van', 'Courier / Express', 'Self-Pickup', 'Cross-Location Pickup'].map(m => '<option value="' + m + '" ' + (m === d.method ? 'selected' : '') + '>' + m + '</option>').join('');
 
     Utils.openModal(existing ? 'Edit Delivery: ' + d.deliveryNo : 'Create Delivery Order & Waybill', `
       <form id="f-del" class="space-y-3" novalidate>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <div><label class="text-[11px] font-semibold">Date</label><input id="dl-date" type="date" class="input-field text-xs" value="${d.date}"></div>
           <div><label class="text-[11px] font-semibold">AWB / Barcode</label><input id="dl-trk" class="input-field text-xs font-mono" value="${d.trackingNo || ''}"></div>
-          <div><label class="text-[11px] font-semibold">Ref Invoice</label><select id="dl-ref" class="input-field text-xs"><option value="">-- Standalone --</option>${saleOpts}</select></div>
+          <div><label class="text-[11px] font-semibold">Ref Invoice</label><select id="dl-ref" class="input-field text-xs" ${existing ? 'disabled' : ''}><option value="">-- Standalone --</option>${saleOpts}</select></div>
           <div><label class="text-[11px] font-semibold">Status</label><select id="dl-st" class="input-field text-xs">${statusOpts}</select></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -326,7 +407,6 @@ export async function renderDeliveries(container) {
         document.getElementById('dl-cname').value = s.customerName || '';
         document.getElementById('dl-addr').value = s.deliveryAddress || '';
         document.getElementById('dl-fee').value = s.deliveryFee || 0;
-        document.getElementById('dl-pcs').value = (s.items || []).reduce((a, i) => a + Number(i.qty || 0), 0) || 1;
       }
     };
     document.getElementById('dl-ref').onchange = syncSale;
@@ -355,14 +435,12 @@ export async function renderDeliveries(container) {
           deliveryFee: Number(document.getElementById('dl-fee').value) || 0,
           codAmount: existing?.codAmount ?? Number(sale?.dueAmount || 0),
           notes: document.getElementById('dl-note').value.trim(),
-          items: existing?.items?.length ? existing.items : (sale?.items || []),
+          items: existing?.items?.length ? existing.items : [],
           isCrossLocation: existing ? existing.isCrossLocation : !!sale?.isCrossLocation
         });
         await Audit.log(existing ? 'DELIVERY_EDITED' : 'DELIVERY_CREATED', 'deliveries', deliveryNo);
         Utils.closeModal(); Utils.toast('Delivery ' + deliveryNo + ' saved!'); renderDeliveries(container);
-      } catch (err) {
-        Utils.toast('Save failed: ' + err.message, 'error');
-      }
+      } catch (err) { Utils.toast('Save failed: ' + err.message, 'error'); }
     };
   };
 
@@ -383,6 +461,7 @@ export async function renderDeliveries(container) {
 
     tbody.innerHTML = list.map(d => {
       const stBadge = STATUS_STYLE[d.status] || 'bg-slate-100';
+      const qtySum = (d.items || []).reduce((a, i) => a + Number(i.qty || 0), 0) || Number(d.pieces || 0);
       const podHtml = d.signatureData
         ? '<span class="badge bg-emerald-100 text-emerald-700"><i class="fa-solid fa-signature mr-1"></i>Signed</span>'
         : '<span class="badge bg-slate-100 text-slate-400">Unsigned</span>';
@@ -393,8 +472,8 @@ export async function renderDeliveries(container) {
 
       return '<tr class="clickable-row" data-insp-d="' + d.id + '">'
         + '<td class="p-3"><div class="font-mono font-bold text-slate-800">' + d.deliveryNo + '</div><div class="font-mono text-[10px] text-amber-700"><i class="fa-solid fa-barcode mr-1"></i>' + (d.trackingNo || d.deliveryNo) + '</div></td>'
-        + '<td class="p-3"><div>' + d.date + '</div><div class="font-mono text-[10px] text-blue-600">' + (d.refDocNo || '-') + '</div></td>'
-        + '<td class="p-3"><div class="font-semibold">' + (d.customerName || '-') + '</div><div class="text-[11px] text-slate-400 max-w-[180px] truncate">' + (d.address || 'Pickup') + '</div></td>'
+        + '<td class="p-3"><div>' + d.date + '</div><div class="font-mono text-[10px] text-blue-600 font-semibold">' + (d.refDocNo || '-') + '</div></td>'
+        + '<td class="p-3"><div class="font-semibold">' + (d.customerName || '-') + '</div><div class="text-[11px] text-slate-500">' + (d.items?.length || 0) + ' item(s) • <strong>' + qtySum + ' pcs</strong></div></td>'
         + '<td class="p-3"><div>' + (d.method || '-') + '</div><div class="text-[11px] text-slate-400">' + (d.driverName || 'Unassigned') + '</div></td>'
         + '<td class="p-3"><span class="badge ' + stBadge + '">' + (d.status || 'Pending') + '</span></td>'
         + '<td class="p-3 whitespace-nowrap">' + podHtml + photoIcon + '</td>'
@@ -408,7 +487,7 @@ export async function renderDeliveries(container) {
     tbody.querySelectorAll('[data-pod-d]').forEach(b => b.onclick = () => openPODModal(deliveries.find(x => x.id === b.dataset.podD)));
     tbody.querySelectorAll('[data-wb-d]').forEach(b => b.onclick = () => Utils.printDHLWaybill(deliveries.find(x => x.id === b.dataset.wbD), settings));
     tbody.querySelectorAll('[data-ed-d]').forEach(b => b.onclick = () => openDeliveryModal(deliveries.find(x => x.id === b.dataset.edD)));
-    tbody.querySelectorAll('[data-dl-d]').forEach(b => b.onclick = async () => { if (confirm('Delete delivery order?')) { await DB.remove('deliveries', b.dataset.dlD); renderDeliveries(container); } });
+    tbody.querySelectorAll('[data-dl-d]').forEach(b => b.onclick = () => handleDelete(deliveries.find(x => x.id === b.dataset.dlD)));
   };
 
   document.getElementById('del-flt').onchange = draw;
@@ -422,14 +501,4 @@ export async function renderDeliveries(container) {
     });
   };
   document.getElementById('btn-exp-del').onclick = () => ExcelTool.exportJSON(deliveries.map(d => ({
-    DO: d.deliveryNo, TrackingAWB: d.trackingNo, Date: d.date, RefInvoice: d.refDocNo, Customer: d.customerName,
-    Method: d.method, Driver: d.driverName, Status: d.status, Signed: d.signatureData ? 'Yes' : 'No', Receiver: d.receiverName || '', Fee: d.deliveryFee
-  })), 'Deliveries_Waybills_' + Utils.today() + '.xlsx', 'Deliveries');
-  document.getElementById('inp-imp-del').onchange = (e) => ExcelTool.importFile(e.target.files[0], async (rows) => {
-    for (const r of rows) if (r.CustomerName || r.Customer) {
-      await DB.save('deliveries', { deliveryNo: Utils.genDocNo('DEL'), trackingNo: r.TrackingAWB || ('AWB' + Date.now().toString().slice(-8)), date: r.Date || Utils.today(), refDocNo: r.RefInvoice || '', customerName: r.CustomerName || r.Customer, customerPhone: r.Phone || '', address: r.Address || '', method: r.Method || 'Company Delivery Van', status: r.Status || 'Pending', driverName: r.Driver || '', deliveryFee: Number(r.Fee) || 0, items: [] });
-    }
-    renderDeliveries(container);
-  });
-  draw();
-}
+    DO: d.deliveryNo, TrackingAWB: d.trackingNo
