@@ -1,4 +1,4 @@
-import { USE_FIREBASE, auth, firebaseConfig } from '../config/firebase-config.js';
+import { USE_FIREBASE, auth } from '../config/firebase-config.js';
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
@@ -10,7 +10,6 @@ import { Utils } from './utils.js';
 import { Audit } from './audit.js';
 
 export const Auth = {
-  // Granular Financial Visibility Guards (#10)
   canViewCost() {
     const u = window.ERP?.currentEmployee;
     if (!u) return false;
@@ -27,7 +26,7 @@ export const Auth = {
     return (u.permissions || []).includes('all') || u.viewGPMargin === true;
   },
 
-  // Create Firebase Auth Login for New Employee WITHOUT signing out Admin (#3)
+  // firebaseConfig import မလိုဘဲ auth.app.options မှ တိုက်ရိုက်ယူသုံးထားသည်
   async createEmployeeLogin(email, password) {
     if (!email || !password || password.length < 6) {
       throw new Error('Password must be at least 6 characters');
@@ -36,7 +35,7 @@ export const Auth = {
       return { ok: true, mode: 'demo', message: 'Demo login credentials saved' };
     }
     const secAppName = `SecondaryCreator_${Date.now()}`;
-    const secApp = initializeApp(firebaseConfig, secAppName);
+    const secApp = initializeApp(auth.app.options, secAppName);
     const secAuth = getAuth(secApp);
     try {
       const cred = await createUserWithEmailAndPassword(secAuth, email, password);
@@ -71,7 +70,6 @@ export const Auth = {
 
     if (!USE_FIREBASE && demoBox) demoBox.classList.remove('hidden');
 
-    // Enforce Persistent Local Session to prevent unexpected idle logouts (#14)
     if (USE_FIREBASE && auth) {
       await setPersistence(auth, browserLocalPersistence).catch(() => {});
     }
