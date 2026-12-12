@@ -9,8 +9,21 @@ import { Audit } from '../core/audit.js';
 const canMod = () => window.ERP?.canEditDelete ? window.ERP.canEditDelete() : true;
 const canCost = () => window.ERP?.canViewCost ? window.ERP.canViewCost() : false;
 
+// Normalize old single-item & new multi-item transfer/adjustment records
+function getTransferItems(t) {
+  if (Array.isArray(t.items) && t.items.length) return t.items;
+  if (t.productId) return [{ productId: t.productId, productName: t.productName || '', qty: Number(t.qty || 0), fifoCost: t.fifoCost || 0, fifoBreakdown: t.fifoBreakdown || [] }];
+  return [];
+}
+
+function getAdjustmentItems(a) {
+  if (Array.isArray(a.items) && a.items.length) return a.items;
+  if (a.productId) return [{ productId: a.productId, productName: a.productName || '', warehouseId: a.warehouseId, warehouseName: a.warehouseName || '', delta: Number(a.delta || 0), fifoBreakdown: a.fifoBreakdown || [] }];
+  return [];
+}
+
 /* =========================================================
-   360° PRODUCT INSPECTOR (CLICK ANY PRODUCT ROW TO VIEW ALL)
+   360° PRODUCT INSPECTOR
    ========================================================= */
 async function openProductInspector(prodId) {
   const [products, warehouses, tiers, layers, sales, purchases] = await Promise.all([
@@ -50,7 +63,6 @@ async function openProductInspector(prodId) {
         </div>
       </div>
 
-      <!-- Stock by Location -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
         <div class="p-3 rounded-xl bg-blue-50 border border-blue-200">
           <div class="text-[11px] font-semibold text-blue-700">Total All Locations</div>
@@ -63,7 +75,6 @@ async function openProductInspector(prodId) {
           </div>`).join('')}
       </div>
 
-      <!-- Custom Tier Price List -->
       <div class="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200 text-xs">
         <div class="font-bold text-indigo-900 mb-1.5">Customer Tier Pricing</div>
         <div class="flex flex-wrap gap-2">
@@ -75,16 +86,15 @@ async function openProductInspector(prodId) {
         </div>
       </div>
 
-      <!-- Active FIFO Cost Layers (Protected by Cost Permission) -->
       ${canCost() ? `
         <div class="card p-3">
           <div class="flex justify-between items-center mb-2">
-            <span class="text-xs font-bold text-slate-700"><i class="fa-solid fa-layer-group text-emerald-600 mr-1"></i> Active FIFO Valuation Batches (${pLayers.length})</span>
+            <span class="text-xs font-bold text-slate-700"><i class="fa-solid fa-layer-group text-emerald-600 mr-1"></i> Active FIFO Batches (${pLayers.length})</span>
             <span class="text-xs font-bold text-emerald-700">FIFO Value: ${Utils.formatMoney(fifoVal)}</span>
           </div>
           ${!pLayers.length ? `<p class="text-xs text-slate-400">No active FIFO layers recorded yet.</p>` : `
             <table class="w-full text-[11px] text-left">
-              <thead class="bg-slate-50 border-b"><tr><th class="p-1.5">Date</th><th class="p-1.5">Ref / Source</th><th class="p-1.5">Warehouse</th><th class="p-1.5">Rem Qty</th><th class="p-1.5 text-right">Unit Cost</th><th class="p-1.5 text-right">Layer Value</th></tr></thead>
+              <thead class="bg-slate-50 border-b"><tr><th class="p-1.5">Date</th><th class="p-1.5">Ref / Source</th><th class="p-1.5">Warehouse</th><th class="p-1.5">Rem Qty</th><th class="p-1.5 text-right">Unit Cost</th><th class="p-1.5 text-right">Value</th></tr></thead>
               <tbody class="divide-y">
                 ${pLayers.map(l => {
                   const wh = warehouses.find(w => w.id === l.warehouseId);
@@ -94,7 +104,6 @@ async function openProductInspector(prodId) {
             </table>`}
         </div>` : ''}
 
-      <!-- Recent Activity Trail -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
         <div class="card p-3">
           <div class="font-bold mb-1.5 text-blue-700">Recent Sales (${recentSales.length})</div>
@@ -110,14 +119,15 @@ async function openProductInspector(prodId) {
 }
 
 /* =========================================================
-   1. PRODUCTS SETUP (3-LAYER CATEGORIES + IMAGE + SORTING)
+   1. PRODUCTS SETUP (3-LAYER CATEGORIES + CUSTOM BARCODE)
    ========================================================= */
 export async function renderProducts(container) {
   const [products, warehouses, tiers, categories, settingsList] = await Promise.all([
     DB.getAll('products'), DB.getAll('warehouses'), DB.getAll('customerTiers'),
     DB.getAll('productCategories'), DB.getAll('settings')
   ]);
-  const companyName = settingsList[0]?.companyName || 'SmartBiz ERP';
+  const settings = settingsList[0] || {};
+  const companyName = settings.companyName || 'SmartBiz ERP';
   const l1Cats = categories.filter(c => c.level === 1);
 
   container.innerHTML = `
@@ -197,12 +207,9 @@ export async function renderProducts(container) {
         }).join('');
 
     tbody.querySelectorAll('[data-inspect-p]').forEach(tr => {
-      tr.onclick = (e) => {
-        if (e.target.closest('button, a, input, select')) return;
-        openProductInspector(tr.dataset.inspectP);
-      };
+      tr.onclick = (e) => { if (!e.target.closest('button, a, input, select')) openProductInspector(tr.dataset.inspectP); };
     });
-    tbody.querySelectorAll('[data-lbl]').forEach(b => b.onclick = () => openLabelModal(products.find(x => x.id === b.dataset.lbl), companyName));
+    tbody.querySelectorAll('[data-lbl]').forEach(b => b.onclick = () => openLabelModal(products.find(x => x.id === b.dataset.lbl), companyName, settings.barcodeConfig));
     tbody.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => openProductModal(products.find(x => x.id === b.dataset.ed), warehouses, tiers, categories, container));
     tbody.querySelectorAll('[data-dl]').forEach(b => b.onclick = async () => {
       const p = products.find(x => x.id === b.dataset.dl);
@@ -267,7 +274,7 @@ function openProductModal(existing, warehouses, tiers, categories, container) {
   let imageData = p.image || '';
 
   Utils.openModal(isEdit ? `Edit Product: ${p.name}` : 'Add Product (3-Layer Category)', `
-    <form id="f-prod" class="space-y-3">
+    <form id="f-prod" class="space-y-3" novalidate>
       <div class="flex flex-wrap items-center gap-4 p-3 bg-slate-50 rounded-xl border">
         <div id="p-img-prev" class="w-20 h-20 rounded-lg bg-white border flex items-center justify-center overflow-hidden shrink-0">
           ${imageData ? `<img src="${imageData}" class="w-full h-full object-cover" />` : `<i class="fa-solid fa-camera text-slate-300 text-2xl"></i>`}
@@ -283,19 +290,18 @@ function openProductModal(existing, warehouses, tiers, categories, container) {
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
-        <div><label class="text-xs font-semibold">SKU *</label><input id="p-sku" class="input-field" value="${p.sku}" required></div>
+        <div><label class="text-xs font-semibold">SKU *</label><input id="p-sku" class="input-field" value="${p.sku}"></div>
         <div>
           <label class="text-xs font-semibold">Barcode</label>
-          <div class="flex gap-1"><input id="p-bc" class="input-field flex-1" value="${p.barcode || ''}"><button type="button" id="btn-gen-bc" class="btn-secondary px-2"><i class="fa-solid fa-wand-magic-sparkles"></i></button></div>
+          <div class="flex gap-1"><input id="p-bc" class="input-field flex-1" value="${p.barcode || ''}"><button type="button" id="btn-gen-bc" class="btn-secondary px-2 shrink-0"><i class="fa-solid fa-wand-magic-sparkles"></i></button></div>
         </div>
         <div><label class="text-xs font-semibold">Item Type</label>
           <select id="p-type" class="input-field"><option value="standard" ${p.type !== 'bom' ? 'selected' : ''}>Standard / Raw</option><option value="bom" ${p.type === 'bom' ? 'selected' : ''}>BOM Finished</option></select>
         </div>
       </div>
 
-      <div><label class="text-xs font-semibold">Product Name *</label><input id="p-name" class="input-field" value="${p.name}" required></div>
+      <div><label class="text-xs font-semibold">Product Name *</label><input id="p-name" class="input-field" value="${p.name}"></div>
 
-      <!-- 3-Layer Cascading Category Selectors (#4) -->
       <div class="p-3 bg-blue-50/60 rounded-xl border border-blue-200">
         <div class="text-xs font-bold text-blue-900 mb-2"><i class="fa-solid fa-sitemap mr-1"></i> 3-Layer Product Category</div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -308,14 +314,14 @@ function openProductModal(existing, warehouses, tiers, categories, container) {
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div><label class="text-xs font-semibold">Unit</label><input id="p-unit" class="input-field" value="${p.unit || 'pcs'}"></div>
         <div><label class="text-xs font-semibold">Min Stock Alert</label><input id="p-min" type="number" min="0" class="input-field" value="${p.minStock ?? 5}"></div>
-        <div class="${canCost() ? '' : 'hidden'}"><label class="text-xs font-semibold">Unit Cost (FIFO Base)</label><input id="p-cost" type="number" min="0" class="input-field" value="${p.cost || 0}"></div>
-        <div><label class="text-xs font-semibold">Base Selling Price</label><input id="p-price" type="number" min="0" class="input-field" value="${p.price || 0}"></div>
+        <div class="${canCost() ? '' : 'hidden'}"><label class="text-xs font-semibold">Unit Cost (FIFO Base)</label><input id="p-cost" type="number" min="0" step="any" class="input-field" value="${p.cost || 0}"></div>
+        <div><label class="text-xs font-semibold">Base Selling Price</label><input id="p-price" type="number" min="0" step="any" class="input-field" value="${p.price || 0}"></div>
       </div>
 
       <div class="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200">
         <div class="text-xs font-bold text-indigo-800 mb-2">Custom Tier Price List (Optional)</div>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
-          ${tiers.map(t => `<div><label class="text-[11px] font-semibold text-slate-600">${t.name} (-${t.discountPct}%)</label><input type="number" min="0" data-tp="${t.id}" class="input-field text-xs py-1" value="${p.tierPrices?.[t.id] || ''}" placeholder="Auto"></div>`).join('')}
+          ${tiers.map(t => `<div><label class="text-[11px] font-semibold text-slate-600">${t.name} (-${t.discountPct}%)</label><input type="number" min="0" step="any" data-tp="${t.id}" class="input-field text-xs py-1" value="${p.tierPrices?.[t.id] || ''}" placeholder="Auto"></div>`).join('')}
         </div>
       </div>
 
@@ -336,11 +342,9 @@ function openProductModal(existing, warehouses, tiers, categories, container) {
     </form>
   `);
 
-  // Cascading 3-Layer Category Logic
   const c1El = document.getElementById('p-c1');
   const c2El = document.getElementById('p-c2');
   const c3El = document.getElementById('p-c3');
-
   c1El.innerHTML = `<option value="">-- Select L1 --</option>` + categories.filter(c => c.level === 1).map(c => `<option value="${c.id}" ${c.id === p.catL1 ? 'selected' : ''}>${c.name}</option>`).join('');
   const syncL2 = (keepL2 = '') => {
     const l2s = categories.filter(c => c.level === 2 && c.parentId === c1El.value);
@@ -366,68 +370,95 @@ function openProductModal(existing, warehouses, tiers, categories, container) {
 
   document.getElementById('f-prod').onsubmit = async (e) => {
     e.preventDefault();
-    const tierPrices = {};
-    document.querySelectorAll('[data-tp]').forEach(el => { if (Number(el.value) > 0) tierPrices[el.dataset.tp] = Number(el.value); });
-    const stock = isEdit ? { ...(p.stock || {}) } : {};
-    if (!isEdit) document.querySelectorAll('[data-open-wh]').forEach(el => { stock[el.dataset.openWh] = Number(el.value) || 0; });
+    try {
+      const sku = document.getElementById('p-sku').value.trim();
+      const name = document.getElementById('p-name').value.trim();
+      if (!sku || !name) return Utils.toast('SKU and Product Name are required', 'error');
 
-    const pathNames = [c1El.value, c2El.value, c3El.value].map(id => categories.find(x => x.id === id)?.name).filter(Boolean);
-    const unitCost = canCost() ? (Number(document.getElementById('p-cost').value) || 0) : Number(p.cost || 0);
+      const tierPrices = {};
+      document.querySelectorAll('[data-tp]').forEach(el => { if (Number(el.value) > 0) tierPrices[el.dataset.tp] = Number(el.value); });
+      const stock = isEdit ? { ...(p.stock || {}) } : {};
+      if (!isEdit) document.querySelectorAll('[data-open-wh]').forEach(el => { stock[el.dataset.openWh] = Number(el.value) || 0; });
 
-    const saved = await DB.save('products', {
-      ...p,
-      sku: document.getElementById('p-sku').value.trim(),
-      barcode: document.getElementById('p-bc').value.trim() || BarcodeTool.generateCode(),
-      name: document.getElementById('p-name').value.trim(),
-      catL1: c1El.value, catL2: c2El.value, catL3: c3El.value,
-      category: pathNames.join(' > ') || p.category || 'General',
-      type: document.getElementById('p-type').value,
-      unit: document.getElementById('p-unit').value.trim() || 'pcs',
-      minStock: Number(document.getElementById('p-min').value) || 0,
-      cost: unitCost,
-      price: Number(document.getElementById('p-price').value) || 0,
-      image: imageData,
-      note: document.getElementById('p-note').value.trim(),
-      tierPrices, stock
-    });
+      const pathNames = [c1El.value, c2El.value, c3El.value].map(id => categories.find(x => x.id === id)?.name).filter(Boolean);
+      const unitCost = canCost() ? (Number(document.getElementById('p-cost').value) || 0) : Number(p.cost || 0);
 
-    if (!isEdit) {
-      for (const w of warehouses) {
-        if (stock[w.id] > 0) {
-          await FIFO.addLayer({ productId: saved.id, warehouseId: w.id, qty: stock[w.id], unitCost, refNo: 'OPENING', source: 'OPENING' });
+      const saved = await DB.save('products', {
+        ...p, sku, name,
+        barcode: document.getElementById('p-bc').value.trim() || BarcodeTool.generateCode(),
+        catL1: c1El.value, catL2: c2El.value, catL3: c3El.value,
+        category: pathNames.join(' > ') || p.category || 'General',
+        type: document.getElementById('p-type').value,
+        unit: document.getElementById('p-unit').value.trim() || 'pcs',
+        minStock: Number(document.getElementById('p-min').value) || 0,
+        cost: unitCost, price: Number(document.getElementById('p-price').value) || 0,
+        image: imageData, note: document.getElementById('p-note').value.trim(),
+        tierPrices, stock
+      });
+
+      if (!isEdit) {
+        for (const w of warehouses) {
+          if (stock[w.id] > 0) await FIFO.addLayer({ productId: saved.id, warehouseId: w.id, qty: stock[w.id], unitCost, refNo: 'OPENING', source: 'OPENING' });
         }
       }
+      await Audit.log(isEdit ? 'PRODUCT_UPDATED' : 'PRODUCT_CREATED', 'inventory', `${saved.sku} - ${saved.name}`);
+      Utils.closeModal(); Utils.toast('Product saved!'); renderProducts(container);
+    } catch (err) {
+      Utils.toast(`Save failed: ${err.message}`, 'error');
     }
-    await Audit.log(isEdit ? 'PRODUCT_UPDATED' : 'PRODUCT_CREATED', 'inventory', `${saved.sku} - ${saved.name}`);
-    Utils.closeModal(); Utils.toast('Product saved!'); renderProducts(container);
   };
 }
 
-function openLabelModal(product, companyName) {
+function openLabelModal(product, companyName, savedCfg = {}) {
   if (!product) return;
+  const cfg = BarcodeTool.defaultConfig(savedCfg);
   Utils.openModal(`Print Barcode Stickers: ${product.name}`, `
-    <div class="space-y-4">
+    <div class="space-y-3">
       <div class="text-center p-4 bg-slate-50 rounded-xl border">
         <div class="text-xs font-bold">${companyName}</div>
         <div class="text-sm font-semibold">${product.name}</div>
         <svg id="preview-bc" class="mx-auto my-2"></svg>
         <div class="text-xs font-bold text-blue-600">${Utils.formatMoney(product.price)}</div>
       </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div><label class="text-xs font-semibold">Sticker Qty</label><input id="lbl-qty" type="number" min="1" max="100" value="6" class="input-field" /></div>
-        <div class="flex items-end pb-2"><label class="flex items-center gap-2 text-xs font-semibold"><input id="lbl-price" type="checkbox" checked /> Show Price</label></div>
+
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2.5 text-xs">
+        <div><label class="font-semibold">Sticker Qty</label><input id="lbl-qty" type="number" min="1" max="200" value="6" class="input-field" /></div>
+        <div><label class="font-semibold">Width (mm)</label><input id="lbl-w" type="number" step="0.5" value="${cfg.labelWidthMm}" class="input-field" /></div>
+        <div><label class="font-semibold">Height (mm)</label><input id="lbl-h" type="number" step="0.5" value="${cfg.labelHeightMm}" class="input-field" /></div>
+        <div><label class="font-semibold">Columns</label><input id="lbl-cols" type="number" min="1" max="6" value="${cfg.columns}" class="input-field" /></div>
+        <div><label class="font-semibold">Gap X (mm)</label><input id="lbl-gx" type="number" step="0.5" value="${cfg.gapXMm}" class="input-field" /></div>
+        <div><label class="font-semibold">Gap Y (mm)</label><input id="lbl-gy" type="number" step="0.5" value="${cfg.gapYMm}" class="input-field" /></div>
       </div>
-      <div class="flex justify-end gap-2">
+
+      <div class="flex flex-wrap gap-4 text-xs font-semibold pt-1">
+        <label class="flex items-center gap-1.5"><input id="lbl-co" type="checkbox" ${cfg.showCompany ? 'checked' : ''} /> Company</label>
+        <label class="flex items-center gap-1.5"><input id="lbl-sku" type="checkbox" ${cfg.showSku ? 'checked' : ''} /> SKU</label>
+        <label class="flex items-center gap-1.5"><input id="lbl-price" type="checkbox" ${cfg.showPrice ? 'checked' : ''} /> Price</label>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2 border-t">
         <button onclick="window.ERP.closeModal()" class="btn-secondary">${i18n.t('cancel')}</button>
         <button id="btn-do-lbl" class="btn-primary"><i class="fa-solid fa-print"></i> Print Stickers</button>
       </div>
     </div>`, 'md');
   if (window.JsBarcode) try { JsBarcode('#preview-bc', product.barcode || product.sku, { format: 'CODE128', width: 1.7, height: 42, fontSize: 12 }); } catch (_) {}
-  document.getElementById('btn-do-lbl').onclick = () => BarcodeTool.printLabels(product, document.getElementById('lbl-qty').value, companyName, document.getElementById('lbl-price').checked);
+  document.getElementById('btn-do-lbl').onclick = () => {
+    BarcodeTool.printLabels(product, document.getElementById('lbl-qty').value, companyName, {
+      ...cfg,
+      labelWidthMm: Number(document.getElementById('lbl-w').value) || cfg.labelWidthMm,
+      labelHeightMm: Number(document.getElementById('lbl-h').value) || cfg.labelHeightMm,
+      columns: Number(document.getElementById('lbl-cols').value) || cfg.columns,
+      gapXMm: Number(document.getElementById('lbl-gx').value) || 0,
+      gapYMm: Number(document.getElementById('lbl-gy').value) || 0,
+      showCompany: document.getElementById('lbl-co').checked,
+      showSku: document.getElementById('lbl-sku').checked,
+      showPrice: document.getElementById('lbl-price').checked
+    });
+  };
 }
 
 /* =========================================================
-   2. FULL FIFO VALUATION & MULTI-LOCATION STOCK LIST (#2)
+   2. FULL FIFO VALUATION & MULTI-LOCATION STOCK LIST
    ========================================================= */
 export async function renderStockList(container) {
   const [products, warehouses, tiers, valRep, settingsList] = await Promise.all([
@@ -478,7 +509,6 @@ export async function renderStockList(container) {
   const drawStock = () => {
     const q = document.getElementById('stk-search').value.trim().toLowerCase();
     const lowOnly = document.getElementById('chk-low-only').checked;
-
     const list = products.filter(p => {
       const sum = warehouses.reduce((a, w) => a + Number(p.stock?.[w.id] || 0), 0);
       if (lowOnly && sum > Number(p.minStock || 5)) return false;
@@ -505,13 +535,11 @@ export async function renderStockList(container) {
           ${canCost() ? `<td class="p-3 text-right font-bold" data-sort="${vp.fifoValue}">${Utils.formatMoney(vp.fifoValue)}</td>` : ''}
         </tr>`;
     }).join('');
-
     tbody.querySelectorAll('[data-insp-s]').forEach(tr => tr.onclick = () => openProductInspector(tr.dataset.inspS));
   };
 
   document.getElementById('stk-search').oninput = drawStock;
   document.getElementById('chk-low-only').onchange = drawStock;
-
   document.getElementById('btn-pr-fifo').onclick = () => {
     const bodyHTML = `<table><thead><tr><th>SKU</th><th>Product</th><th style="text-align:right;">Total Qty</th>${canCost() ? `<th style="text-align:right;">FIFO Avg Cost</th><th style="text-align:right;">FIFO Value</th>` : `<th style="text-align:right;">Retail Value</th>`}</tr></thead><tbody>
       ${valRep.byProduct.map(p => `<tr><td>${p.sku}</td><td>${p.name}</td><td style="text-align:right;">${p.qty}</td>${canCost() ? `<td style="text-align:right;">${Utils.formatMoney(p.fifoAvgCost)}</td><td style="text-align:right;font-weight:700;">${Utils.formatMoney(p.fifoValue)}</td>` : `<td style="text-align:right;">${Utils.formatMoney(p.retailValue)}</td>`}</tr>`).join('')}
@@ -520,11 +548,10 @@ export async function renderStockList(container) {
       title: 'FIFO INVENTORY VALUATION REPORT', docNo: `FIFO-${Utils.today()}`, date: Utils.today(),
       partyTitle: 'Valuation Summary', partyName: `${products.length} SKUs across ${warehouses.length} Locations`,
       bodyHTML,
-      totalsHTML: canCost() ? `<div style="font-size:15px;font-weight:800;">TOTAL FIFO VALUE: ${Utils.formatMoney(valRep.grandFifoValue)}</div><div>Retail Value: ${Utils.formatMoney(totalRetailVal)}</div>` : `<div>Total Retail Value: ${Utils.formatMoney(totalRetailVal)}</div>`,
+      totalsHTML: canCost() ? `<div style="font-size:15px;font-weight:800;">TOTAL FIFO VALUE: ${Utils.formatMoney(valRep.grandFifoValue)}</div>` : `<div>Total Retail Value: ${Utils.formatMoney(totalRetailVal)}</div>`,
       settings, forceA4: true
     });
   };
-
   document.getElementById('btn-exp-stk').onclick = () => {
     const rows = products.map(p => {
       const vp = valRep.byProduct.find(x => x.productId === p.id) || {};
@@ -536,7 +563,6 @@ export async function renderStockList(container) {
     });
     ExcelTool.exportJSON(rows, `FIFO_Inventory_Valuation_${Utils.today()}.xlsx`, 'FIFO_Valuation');
   };
-
   document.getElementById('inp-imp-stk').onchange = (e) => {
     ExcelTool.importFile(e.target.files[0], async (rows) => {
       for (const r of rows) {
@@ -545,10 +571,8 @@ export async function renderStockList(container) {
         if (r.BasePrice !== undefined) prod.price = Number(r.BasePrice) || prod.price;
         for (const w of warehouses) {
           if (r[w.name] !== undefined) {
-            const newQ = Number(r[w.name]) || 0;
-            const oldQ = Number(prod.stock?.[w.id] || 0);
-            prod.stock = prod.stock || {};
-            prod.stock[w.id] = newQ;
+            const newQ = Number(r[w.name]) || 0, oldQ = Number(prod.stock?.[w.id] || 0);
+            prod.stock = prod.stock || {}; prod.stock[w.id] = newQ;
             if (newQ > oldQ) await FIFO.addLayer({ productId: prod.id, warehouseId: w.id, qty: newQ - oldQ, unitCost: prod.cost, refNo: 'STK-IMP', source: 'IMPORT' });
             else if (newQ < oldQ) await FIFO.consume({ productId: prod.id, warehouseId: w.id, qty: oldQ - newQ, fallbackCost: prod.cost });
           }
@@ -558,12 +582,11 @@ export async function renderStockList(container) {
       renderStockList(container);
     });
   };
-
   drawStock();
 }
 
 /* =========================================================
-   3. STOCK TRANSFERS (FIFO SYNC + 360° INSPECTOR + EDIT/DEL)
+   3. MULTI-ITEM STOCK TRANSFERS (FIXED SAVE + FIFO SYNC #4)
    ========================================================= */
 export async function renderTransfers(container) {
   const [transfers, products, warehouses, settingsList] = await Promise.all([
@@ -572,208 +595,321 @@ export async function renderTransfers(container) {
   const settings = settingsList[0] || {};
 
   container.innerHTML = `
-    <div class="flex flex-wrap gap-2 mb-4">
-      <button id="btn-new-tr" class="btn-primary"><i class="fa-solid fa-right-left"></i> New Stock Transfer</button>
-      <button id="btn-exp-tr" class="btn-secondary"><i class="fa-solid fa-file-excel text-emerald-600"></i> ${i18n.t('export_excel')}</button>
-      <label class="btn-secondary cursor-pointer"><i class="fa-solid fa-file-import text-blue-600"></i> ${i18n.t('import_excel')}<input type="file" id="inp-imp-tr" accept=".xlsx,.csv" class="hidden" /></label>
+    <div class="flex flex-wrap gap-2 justify-between items-center mb-4">
+      <div class="flex flex-wrap gap-2">
+        <button id="btn-new-tr" class="btn-primary"><i class="fa-solid fa-right-left"></i> New Multi-Item Transfer</button>
+        <button id="btn-exp-tr" class="btn-secondary"><i class="fa-solid fa-file-excel text-emerald-600"></i> ${i18n.t('export_excel')}</button>
+        <label class="btn-secondary cursor-pointer"><i class="fa-solid fa-file-import text-blue-600"></i> ${i18n.t('import_excel')}<input type="file" id="inp-imp-tr" accept=".xlsx,.csv" class="hidden" /></label>
+      </div>
+      <input id="tr-search" class="input-field w-52 text-xs" placeholder="Search Ref, Product, WH..." />
     </div>
 
     <div class="card overflow-x-auto">
       <table class="w-full text-xs text-left">
         <thead class="bg-slate-50 border-b text-slate-600">
-          <tr><th class="p-3">Ref No</th><th class="p-3">Date</th><th class="p-3">Product</th><th class="p-3">Route (From → To)</th><th class="p-3">Qty</th><th class="p-3">Remarks</th><th class="p-3 text-right">Actions</th></tr>
+          <tr>
+            <th class="p-3">Ref No (Click for Details)</th><th class="p-3">Date</th>
+            <th class="p-3">Items Summary</th><th class="p-3">Route (From → To)</th>
+            <th class="p-3 text-right">Total Qty</th><th class="p-3">Remarks</th><th class="p-3 text-right">Actions</th>
+          </tr>
         </thead>
-        <tbody class="divide-y">
-          ${!transfers.length ? `<tr><td colspan="7" class="p-8 text-center text-slate-400">No stock transfers recorded.</td></tr>` :
-            transfers.slice().reverse().map(t => `
-              <tr class="clickable-row" data-insp-tr="${t.id}">
-                <td class="p-3 font-mono font-bold">${t.transferNo || t.id}</td>
-                <td class="p-3">${t.date}</td>
-                <td class="p-3 font-semibold">${t.productName}</td>
-                <td class="p-3"><span class="badge bg-slate-100 text-slate-700">${t.fromName}</span> → <span class="badge bg-blue-50 text-blue-700">${t.toName}</span></td>
-                <td class="p-3 font-bold text-blue-600" data-sort="${t.qty}">${t.qty}</td>
-                <td class="p-3 text-slate-500 max-w-[180px] truncate">${t.note || '-'}</td>
-                <td class="p-3 text-right whitespace-nowrap space-x-1">
-                  <button data-pr-tr="${t.id}" class="btn-secondary text-[11px] py-1 px-2"><i class="fa-solid fa-print"></i></button>
-                  ${canMod() ? `<button data-ed-tr="${t.id}" class="text-blue-600 font-semibold px-1">Edit</button><button data-dl-tr="${t.id}" class="text-rose-600 px-1">Delete</button>` : ''}
-                </td>
-              </tr>`).join('')}
-        </tbody>
+        <tbody id="tr-tbody" class="divide-y"></tbody>
       </table>
     </div>
   `;
 
-  const applyDelta = async (prodId, fromId, toId, qty) => {
+  const applyStockDelta = async (prodId, fromId, toId, qty) => {
     const allProds = await DB.getAll('products');
     const p = allProds.find(x => x.id === prodId);
     if (!p) return;
     p.stock = p.stock || {};
-    p.stock[fromId] = Number(p.stock[fromId] || 0) - qty;
-    p.stock[toId] = Number(p.stock[toId] || 0) + qty;
+    p.stock[fromId] = Number(p.stock[fromId] || 0) - Number(qty);
+    p.stock[toId] = Number(p.stock[toId] || 0) + Number(qty);
     await DB.save('products', p);
   };
 
-  const openTrModal = (existing = null) => {
-    const t = existing || { date: Utils.today(), productId: products[0]?.id, fromId: warehouses[0]?.id, toId: warehouses[1]?.id || warehouses[0]?.id, qty: 1, note: '' };
-    Utils.openModal(existing ? `Edit Transfer: ${t.transferNo}` : 'New Stock Transfer (FIFO Cost Preserved)', `
-      <form id="f-tr" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="text-xs font-semibold">Date</label><input id="tr-date" type="date" class="input-field" value="${t.date}" required></div>
-          <div><label class="text-xs font-semibold">Product</label><select id="tr-prod" class="input-field">${products.map(p => `<option value="${p.id}" ${p.id === t.productId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}</select></div>
-          <div><label class="text-xs font-semibold">From Warehouse</label><select id="tr-from" class="input-field">${warehouses.map(w => `<option value="${w.id}" ${w.id === t.fromId ? 'selected' : ''}>${w.name}</option>`).join('')}</select></div>
-          <div><label class="text-xs font-semibold">To Warehouse</label><select id="tr-to" class="input-field">${warehouses.map(w => `<option value="${w.id}" ${w.id === t.toId ? 'selected' : ''}>${w.name}</option>`).join('')}</select></div>
-        </div>
-        <div id="tr-avail" class="text-xs font-semibold text-blue-700 bg-blue-50 px-3 py-2 rounded-lg"></div>
-        <div><label class="text-xs font-semibold">Quantity</label><input id="tr-qty" type="number" min="1" class="input-field" value="${t.qty}" required></div>
-        <div><label class="text-xs font-semibold">Transfer Remarks / Instructions (Paragraph)</label><textarea id="tr-note" rows="3" class="input-field">${t.note || ''}</textarea></div>
-        <div class="flex justify-end gap-2 pt-2 border-t"><button type="submit" class="btn-primary">Confirm Transfer</button></div>
-      </form>`, 'md');
+  const reverseTransfer = async (tr) => {
+    const items = getTransferItems(tr);
+    for (const it of items) {
+      await applyStockDelta(it.productId, tr.toId, tr.fromId, Number(it.qty));
+      await FIFO.reverseConsumption(it.fifoBreakdown || []);
+    }
+    await FIFO.removeByRef(tr.transferNo);
+  };
 
-    const upd = () => {
-      const p = products.find(x => x.id === document.getElementById('tr-prod').value);
-      const fid = document.getElementById('tr-from').value;
-      const avail = Number(p?.stock?.[fid] || 0) + (existing && existing.productId === p?.id && existing.fromId === fid ? Number(existing.qty) : 0);
-      document.getElementById('tr-avail').textContent = `Available stock in source warehouse: ${avail} ${p?.unit || ''}`;
+  const openTrModal = (existing = null) => {
+    if (!products.length || warehouses.length < 2) {
+      return Utils.toast('Need at least 1 product and 2 warehouses for transfer', 'error');
+    }
+    const defFrom = warehouses[0].id;
+    const defTo = warehouses[1].id;
+    const t = existing || {
+      date: Utils.today(), fromId: defFrom, toId: defTo, note: '',
+      items: [{ productId: products[0].id, qty: 1 }]
     };
-    document.getElementById('tr-prod').onchange = upd;
-    document.getElementById('tr-from').onchange = upd;
-    upd();
+    const lines = JSON.parse(JSON.stringify(getTransferItems(t).map(i => ({ productId: i.productId, qty: Number(i.qty || 1) }))));
+
+    Utils.openModal(existing ? `Edit Stock Transfer: ${t.transferNo}` : 'New Multi-Item Stock Transfer', `
+      <form id="f-tr" class="space-y-3" novalidate>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div><label class="text-xs font-semibold">Transfer Date</label><input id="tr-date" type="date" class="input-field" value="${t.date}"></div>
+          <div><label class="text-xs font-semibold">From Warehouse *</label><select id="tr-from" class="input-field">${warehouses.map(w => `<option value="${w.id}" ${w.id === t.fromId ? 'selected' : ''}>${w.name}</option>`).join('')}</select></div>
+          <div><label class="text-xs font-semibold">To Warehouse *</label><select id="tr-to" class="input-field">${warehouses.map(w => `<option value="${w.id}" ${w.id === t.toId ? 'selected' : ''}>${w.name}</option>`).join('')}</select></div>
+        </div>
+
+        <div class="flex justify-between items-center pt-2 border-t">
+          <span class="text-xs font-bold text-slate-700">Transfer Line Items (Multi-Items)</span>
+          <button type="button" id="tr-add-ln" class="btn-primary text-xs py-1"><i class="fa-solid fa-plus"></i> Add Item</button>
+        </div>
+
+        <div id="tr-alert" class="hidden p-2.5 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 text-xs font-semibold"></div>
+
+        <div class="border rounded-xl overflow-x-auto max-h-60">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b text-slate-600">
+              <tr><th class="p-2 min-w-[240px]">Product</th><th class="p-2 text-center">Source Available</th><th class="p-2 w-24 text-center">Transfer Qty</th><th class="p-2 w-10"></th></tr>
+            </thead>
+            <tbody id="tr-lines-body" class="divide-y"></tbody>
+          </table>
+        </div>
+
+        <div><label class="text-xs font-semibold">Transfer Remarks / Driver Instructions (Paragraph)</label><textarea id="tr-note" rows="2" class="input-field">${t.note || ''}</textarea></div>
+
+        <div class="flex justify-between items-center pt-2 border-t">
+          <div id="tr-sum" class="text-xs font-bold text-blue-700"></div>
+          <div class="flex gap-2">
+            <button type="button" onclick="window.ERP.closeModal()" class="btn-secondary">${i18n.t('cancel')}</button>
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Confirm Transfer</button>
+          </div>
+        </div>
+      </form>
+    `, 'lg');
+
+    const getSourceAvail = (prodId, fromId) => {
+      const p = products.find(x => x.id === prodId);
+      let avail = Number(p?.stock?.[fromId] || 0);
+      if (existing && existing.fromId === fromId) {
+        avail += getTransferItems(existing).filter(i => i.productId === prodId).reduce((a, b) => a + Number(b.qty || 0), 0);
+      }
+      return avail;
+    };
+
+    const updateValidation = () => {
+      const fromId = document.getElementById('tr-from').value;
+      const usage = {};
+      const errs = [];
+      let totalQty = 0;
+      lines.forEach((l, idx) => {
+        const avail = getSourceAvail(l.productId, fromId);
+        usage[l.productId] = (usage[l.productId] || 0) + Number(l.qty || 0);
+        totalQty += Number(l.qty || 0);
+        const avCell = document.getElementById(`tr-av-${idx}`);
+        if (avCell) {
+          avCell.textContent = avail;
+          avCell.className = `p-2 text-center font-bold ${usage[l.productId] > avail ? 'text-rose-600' : 'text-emerald-700'}`;
+        }
+        if (usage[l.productId] > avail) {
+          const p = products.find(x => x.id === l.productId);
+          errs.push(`"${p?.name}" exceeds available stock (Need ${usage[l.productId]}, Have ${avail})`);
+        }
+      });
+      const alertEl = document.getElementById('tr-alert');
+      if (errs.length) { alertEl.classList.remove('hidden'); alertEl.innerHTML = errs.map(e => `• ${e}`).join('<br/>'); }
+      else alertEl.classList.add('hidden');
+      document.getElementById('tr-sum').textContent = `${lines.length} line(s) • Total Transfer Qty: ${totalQty}`;
+      return errs;
+    };
+
+    const renderLines = () => {
+      const tbody = document.getElementById('tr-lines-body');
+      tbody.innerHTML = lines.map((l, idx) => `
+        <tr>
+          <td class="p-1.5">
+            <select data-trp="${idx}" class="input-field line-prod-select text-xs py-1">
+              ${products.map(p => `<option value="${p.id}" ${p.id === l.productId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}
+            </select>
+          </td>
+          <td id="tr-av-${idx}" class="p-2 text-center font-bold">0</td>
+          <td class="p-1.5"><input type="number" min="1" data-trq="${idx}" class="input-field line-qty-input text-xs py-1 mx-auto" value="${l.qty}"></td>
+          <td class="p-1.5 text-center"><button type="button" data-trrm="${idx}" class="text-rose-500 p-1"><i class="fa-solid fa-trash"></i></button></td>
+        </tr>`).join('');
+
+      tbody.querySelectorAll('[data-trp]').forEach(el => el.onchange = () => { lines[el.dataset.trp].productId = el.value; updateValidation(); });
+      tbody.querySelectorAll('[data-trq]').forEach(el => el.oninput = () => { lines[el.dataset.trq].qty = Math.max(0, Number(el.value) || 0); updateValidation(); });
+      tbody.querySelectorAll('[data-trrm]').forEach(el => el.onclick = () => { lines.splice(el.dataset.trrm, 1); renderLines(); });
+      updateValidation();
+    };
+
+    renderLines();
+    document.getElementById('tr-from').onchange = updateValidation;
+    document.getElementById('tr-add-ln').onclick = () => { lines.push({ productId: products[0].id, qty: 1 }); renderLines(); };
 
     document.getElementById('f-tr').onsubmit = async (e) => {
       e.preventDefault();
-      const prodId = document.getElementById('tr-prod').value;
-      const fromId = document.getElementById('tr-from').value;
-      const toId = document.getElementById('tr-to').value;
-      const qty = Number(document.getElementById('tr-qty').value);
-      if (fromId === toId) return Utils.toast('Source and destination must differ', 'error');
+      try {
+        const fromId = document.getElementById('tr-from').value;
+        const toId = document.getElementById('tr-to').value;
+        if (fromId === toId) return Utils.toast('Source and destination warehouses must be different', 'error');
+        const validLines = lines.filter(l => l.productId && Number(l.qty) > 0);
+        if (!validLines.length) return Utils.toast('Add at least one item with qty > 0', 'error');
+        const errs = updateValidation();
+        if (errs.length) return Utils.toast(errs[0], 'error');
 
-      if (existing) {
-        await applyDelta(existing.productId, existing.toId, existing.fromId, Number(existing.qty));
-        await FIFO.reverseConsumption(existing.fifoBreakdown || []);
-        await FIFO.removeByRef(existing.transferNo);
+        if (existing) await reverseTransfer(existing);
+
+        const transferNo = existing?.transferNo || Utils.genDocNo('TRF');
+        const enriched = [];
+        let totalQty = 0, totalFifoCost = 0;
+
+        for (const l of validLines) {
+          const prod = products.find(p => p.id === l.productId);
+          await applyStockDelta(l.productId, fromId, toId, Number(l.qty));
+          const fRes = await FIFO.transfer({ productId: l.productId, fromId, toId, qty: Number(l.qty), refNo: transferNo, fallbackCost: prod?.cost || 0 });
+          enriched.push({ productId: l.productId, productName: prod?.name || '', sku: prod?.sku || '', qty: Number(l.qty), fifoCost: fRes.totalCost, fifoBreakdown: fRes.breakdown });
+          totalQty += Number(l.qty);
+          totalFifoCost += fRes.totalCost;
+        }
+
+        const fromW = warehouses.find(w => w.id === fromId);
+        const toW = warehouses.find(w => w.id === toId);
+        await DB.save('transfers', {
+          ...(existing || {}),
+          transferNo, date: document.getElementById('tr-date').value || Utils.today(),
+          fromId, fromName: fromW?.name || fromId,
+          toId, toName: toW?.name || toId,
+          items: enriched,
+          productName: enriched.length === 1 ? enriched[0].productName : `${enriched[0].productName} (+${enriched.length - 1} more)`,
+          qty: totalQty, fifoCost: totalFifoCost,
+          note: document.getElementById('tr-note').value.trim()
+        });
+        await Audit.log(existing ? 'TRANSFER_EDITED' : 'TRANSFER_CREATED', 'inventory', `${transferNo}: ${enriched.length} items (${totalQty} units)`);
+        Utils.closeModal(); Utils.toast(`Transfer ${transferNo} saved!`); renderTransfers(container);
+      } catch (err) {
+        Utils.toast(`Transfer failed: ${err.message}`, 'error');
       }
-
-      const freshProds = await DB.getAll('products');
-      const prod = freshProds.find(x => x.id === prodId);
-      if (Number(prod?.stock?.[fromId] || 0) < qty) return Utils.toast('Insufficient stock in source warehouse', 'error');
-
-      const transferNo = existing?.transferNo || Utils.genDocNo('TRF');
-      await applyDelta(prodId, fromId, toId, qty);
-      const fifoRes = await FIFO.transfer({ productId: prodId, fromId, toId, qty, refNo: transferNo, fallbackCost: prod.cost });
-
-      await DB.save('transfers', {
-        ...(existing || {}),
-        transferNo, date: document.getElementById('tr-date').value,
-        productId: prodId, productName: prod.name,
-        fromId, fromName: warehouses.find(w => w.id === fromId)?.name || fromId,
-        toId, toName: warehouses.find(w => w.id === toId)?.name || toId,
-        qty, fifoCost: fifoRes.totalCost, fifoBreakdown: fifoRes.breakdown,
-        note: document.getElementById('tr-note').value.trim()
-      });
-      await Audit.log(existing ? 'TRANSFER_EDITED' : 'TRANSFER_CREATED', 'inventory', `${transferNo}: ${prod.name} (${qty})`);
-      Utils.closeModal(); Utils.toast(`Transfer ${transferNo} saved!`); renderTransfers(container);
     };
   };
 
+  const drawList = () => {
+    const q = document.getElementById('tr-search').value.trim().toLowerCase();
+    const list = transfers.filter(t => !q || `${t.transferNo || ''} ${t.productName || ''} ${t.fromName} ${t.toName}`.toLowerCase().includes(q)).slice().reverse();
+    const tbody = document.getElementById('tr-tbody');
+    tbody.innerHTML = !list.length
+      ? `<tr><td colspan="7" class="p-8 text-center text-slate-400">No stock transfers recorded.</td></tr>`
+      : list.map(t => {
+          const items = getTransferItems(t);
+          const totQty = items.reduce((a, i) => a + Number(i.qty || 0), 0);
+          return `
+            <tr class="clickable-row" data-insp-tr="${t.id}">
+              <td class="p-3 font-mono font-bold">${t.transferNo || t.id}</td>
+              <td class="p-3">${t.date}</td>
+              <td class="p-3"><div class="font-semibold">${items.map(i => `${i.productName} (×${i.qty})`).slice(0, 2).join(', ')}</div>${items.length > 2 ? `<span class="text-[10px] text-blue-600">+${items.length - 2} more items</span>` : ''}</td>
+              <td class="p-3"><span class="badge bg-slate-100 text-slate-700">${t.fromName}</span> → <span class="badge bg-blue-50 text-blue-700">${t.toName}</span></td>
+              <td class="p-3 text-right font-bold text-blue-600" data-sort="${totQty}">${totQty}</td>
+              <td class="p-3 text-slate-500 max-w-[160px] truncate">${t.note || '-'}</td>
+              <td class="p-3 text-right whitespace-nowrap space-x-1">
+                <button data-pr-tr="${t.id}" class="btn-secondary text-[11px] py-1 px-2"><i class="fa-solid fa-print"></i></button>
+                ${canMod() ? `<button data-ed-tr="${t.id}" class="text-blue-600 font-semibold px-1">Edit</button><button data-dl-tr="${t.id}" class="text-rose-600 px-1">Delete</button>` : ''}
+              </td>
+            </tr>`;
+        }).join('');
+
+    tbody.querySelectorAll('[data-insp-tr]').forEach(tr => tr.onclick = (e) => {
+      if (e.target.closest('button')) return;
+      const t = transfers.find(x => x.id === tr.dataset.inspTr);
+      const items = getTransferItems(t);
+      Utils.openModal(`Transfer Status — ${t.transferNo}`, `
+        <div class="space-y-3 text-xs">
+          <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex justify-between">
+            <span class="font-bold text-emerald-800"><i class="fa-solid fa-circle-check mr-1"></i> Completed (${t.fromName} → ${t.toName})</span>
+            <span class="font-mono">${t.date}</span>
+          </div>
+          <table class="w-full text-xs border rounded-xl overflow-hidden"><thead class="bg-slate-50 border-b"><tr><th class="p-2">Product</th><th class="p-2 text-right">Transferred Qty</th>${canCost() ? `<th class="p-2 text-right">FIFO Value</th>` : ''}</tr></thead>
+            <tbody class="divide-y">${items.map(i => `<tr><td class="p-2 font-semibold">${i.productName}</td><td class="p-2 text-right font-bold">${i.qty}</td>${canCost() ? `<td class="p-2 text-right">${Utils.formatMoney(i.fifoCost || 0)}</td>` : ''}</tr>`).join('')}</tbody>
+          </table>
+          ${t.note ? `<div class="p-3 bg-slate-50 rounded-xl border"><strong>Remarks:</strong><br/>${Utils.nl2br(t.note)}</div>` : ''}
+        </div>`, 'lg');
+    });
+    tbody.querySelectorAll('[data-ed-tr]').forEach(b => b.onclick = () => openTrModal(transfers.find(x => x.id === b.dataset.edTr)));
+    tbody.querySelectorAll('[data-dl-tr]').forEach(b => b.onclick = async () => {
+      const tr = transfers.find(x => x.id === b.dataset.dlTr);
+      if (!tr || !confirm(`Delete transfer ${tr.transferNo} and reverse stock & FIFO?`)) return;
+      await reverseTransfer(tr);
+      await DB.remove('transfers', tr.id);
+      Utils.toast('Transfer deleted & reversed!'); renderTransfers(container);
+    });
+    tbody.querySelectorAll('[data-pr-tr]').forEach(b => b.onclick = () => {
+      const tr = transfers.find(x => x.id === b.dataset.prTr);
+      const items = getTransferItems(tr);
+      Utils.printDocument({
+        title: 'STOCK TRANSFER NOTE', docNo: tr.transferNo || tr.id, date: tr.date, statusBadge: 'COMPLETED',
+        partyTitle: 'Transfer Route', partyName: `${tr.fromName}  →  ${tr.toName}`, partyMeta: Utils.nl2br(tr.note || ''),
+        bodyHTML: `<table><thead><tr><th>#</th><th>Product</th><th style="text-align:right;">Transfer Qty</th></tr></thead><tbody>${items.map((i, idx) => `<tr><td>${idx + 1}</td><td><strong>${i.productName}</strong></td><td style="text-align:right;font-weight:700;">${i.qty}</td></tr>`).join('')}</tbody></table>`,
+        totalsHTML: `<div style="font-weight:800;">Total Items: ${items.length} | Total Qty: ${items.reduce((a, i) => a + Number(i.qty), 0)}</div>`,
+        settings, forceA4: true
+      });
+    });
+  };
+
+  document.getElementById('tr-search').oninput = drawList;
   document.getElementById('btn-new-tr').onclick = () => openTrModal();
-  document.getElementById('btn-exp-tr').onclick = () => ExcelTool.exportJSON(transfers, `Stock_Transfers_${Utils.today()}.xlsx`, 'Transfers');
+  document.getElementById('btn-exp-tr').onclick = () => {
+    const flat = [];
+    transfers.forEach(t => getTransferItems(t).forEach(i => flat.push({ RefNo: t.transferNo, Date: t.date, From: t.fromName, To: t.toName, Product: i.productName, Qty: i.qty, Note: t.note || '' })));
+    ExcelTool.exportJSON(flat, `Stock_Transfers_${Utils.today()}.xlsx`, 'Transfers');
+  };
   document.getElementById('inp-imp-tr').onchange = (e) => ExcelTool.importFile(e.target.files[0], async (rows) => {
     for (const r of rows) {
-      const p = products.find(x => x.sku === r.SKU || x.name === r.ProductName);
-      const fw = warehouses.find(w => w.name === r.FromWarehouse || w.code === r.FromWarehouse);
-      const tw = warehouses.find(w => w.name === r.ToWarehouse || w.code === r.ToWarehouse);
+      const p = products.find(x => x.sku === r.SKU || x.name === r.Product || x.name === r.ProductName);
+      const fw = warehouses.find(w => w.name === r.From || w.name === r.FromWarehouse || w.code === r.FromWarehouse);
+      const tw = warehouses.find(w => w.name === r.To || w.name === r.ToWarehouse || w.code === r.ToWarehouse);
       const qty = Number(r.Qty) || 0;
       if (p && fw && tw && qty > 0 && fw.id !== tw.id) {
         const transferNo = Utils.genDocNo('TRF');
-        await applyDelta(p.id, fw.id, tw.id, qty);
-        const fifoRes = await FIFO.transfer({ productId: p.id, fromId: fw.id, toId: tw.id, qty, refNo: transferNo, fallbackCost: p.cost });
-        await DB.save('transfers', { transferNo, date: r.Date || Utils.today(), productId: p.id, productName: p.name, fromId: fw.id, fromName: fw.name, toId: tw.id, toName: tw.name, qty, fifoCost: fifoRes.totalCost, fifoBreakdown: fifoRes.breakdown, note: r.Note || 'Excel Import' });
+        await applyStockDelta(p.id, fw.id, tw.id, qty);
+        const fRes = await FIFO.transfer({ productId: p.id, fromId: fw.id, toId: tw.id, qty, refNo: transferNo, fallbackCost: p.cost });
+        await DB.save('transfers', { transferNo, date: r.Date || Utils.today(), fromId: fw.id, fromName: fw.name, toId: tw.id, toName: tw.name, items: [{ productId: p.id, productName: p.name, qty, fifoCost: fRes.totalCost, fifoBreakdown: fRes.breakdown }], productName: p.name, qty, note: r.Note || 'Excel Import' });
       }
     }
     renderTransfers(container);
   });
-
-  container.querySelectorAll('[data-insp-tr]').forEach(tr => tr.onclick = (e) => {
-    if (e.target.closest('button')) return;
-    const t = transfers.find(x => x.id === tr.dataset.inspTr);
-    if (!t) return;
-    Utils.openModal(`Transfer Status — ${t.transferNo}`, `
-      <div class="space-y-3 text-xs">
-        <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex justify-between items-center">
-          <span class="font-bold text-emerald-800"><i class="fa-solid fa-circle-check mr-1"></i> Completed &amp; FIFO Layers Transferred</span>
-          <span class="font-mono">${t.date}</span>
-        </div>
-        <div class="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-xl border">
-          <div><span class="text-slate-400 block">Product</span><strong>${t.productName}</strong></div>
-          <div><span class="text-slate-400 block">Transferred Qty</span><strong class="text-blue-700 text-sm">${t.qty}</strong></div>
-          <div><span class="text-slate-400 block">From Warehouse</span><strong>${t.fromName}</strong></div>
-          <div><span class="text-slate-400 block">To Warehouse</span><strong>${t.toName}</strong></div>
-        </div>
-        ${canCost() && t.fifoCost ? `<div class="p-2.5 bg-blue-50 rounded-lg">Transferred FIFO Cost Value: <strong>${Utils.formatMoney(t.fifoCost)}</strong></div>` : ''}
-        <div class="p-3 border rounded-xl"><span class="text-slate-400 block mb-1">Remarks</span>${Utils.nl2br(t.note || 'No remarks')}</div>
-      </div>`, 'md');
-  });
-  container.querySelectorAll('[data-ed-tr]').forEach(b => b.onclick = () => openTrModal(transfers.find(x => x.id === b.dataset.edTr)));
-  container.querySelectorAll('[data-dl-tr]').forEach(b => b.onclick = async () => {
-    const tr = transfers.find(x => x.id === b.dataset.dlTr);
-    if (!tr || !confirm(`Delete transfer ${tr.transferNo} and reverse FIFO & stock?`)) return;
-    await applyDelta(tr.productId, tr.toId, tr.fromId, Number(tr.qty));
-    await FIFO.reverseConsumption(tr.fifoBreakdown || []);
-    await FIFO.removeByRef(tr.transferNo);
-    await DB.remove('transfers', tr.id);
-    Utils.toast('Transfer reversed & deleted!'); renderTransfers(container);
-  });
-  container.querySelectorAll('[data-pr-tr]').forEach(b => b.onclick = () => {
-    const tr = transfers.find(x => x.id === b.dataset.prTr);
-    Utils.printDocument({
-      title: 'STOCK TRANSFER NOTE', docNo: tr.transferNo || tr.id, date: tr.date, statusBadge: 'COMPLETED',
-      partyTitle: 'Transfer Route', partyName: `${tr.fromName}  →  ${tr.toName}`, partyMeta: Utils.nl2br(tr.note || ''),
-      bodyHTML: `<table><thead><tr><th>Product</th><th>From</th><th>To</th><th style="text-align:right;">Qty</th></tr></thead><tbody><tr><td>${tr.productName}</td><td>${tr.fromName}</td><td>${tr.toName}</td><td style="text-align:right;font-weight:700;">${tr.qty}</td></tr></tbody></table>`,
-      settings, forceA4: true
-    });
-  });
+  drawList();
 }
 
 /* =========================================================
-   4. STOCK ADJUSTMENTS (FIFO SYNC + EDIT/DELETE REVERSAL)
+   4. MULTI-ITEM, MULTI-LOCATION STOCK ADJUSTMENTS (FIXED SAVE #2)
    ========================================================= */
 export async function renderAdjustments(container) {
-  const [adjustments, products, warehouses] = await Promise.all([
-    DB.getAll('adjustments'), DB.getAll('products'), DB.getAll('warehouses')
+  const [adjustments, products, warehouses, settingsList] = await Promise.all([
+    DB.getAll('adjustments'), DB.getAll('products'), DB.getAll('warehouses'), DB.getAll('settings')
   ]);
+  const settings = settingsList[0] || {};
 
   container.innerHTML = `
-    <div class="flex flex-wrap gap-2 mb-4">
-      <button id="btn-new-adj" class="btn-primary"><i class="fa-solid fa-sliders"></i> New Stock Adjustment</button>
-      <button id="btn-exp-adj" class="btn-secondary"><i class="fa-solid fa-file-excel text-emerald-600"></i> ${i18n.t('export_excel')}</button>
-      <label class="btn-secondary cursor-pointer"><i class="fa-solid fa-file-import text-blue-600"></i> ${i18n.t('import_excel')}<input type="file" id="inp-imp-adj" accept=".xlsx,.csv" class="hidden" /></label>
+    <div class="flex flex-wrap gap-2 justify-between items-center mb-4">
+      <div class="flex flex-wrap gap-2">
+        <button id="btn-new-adj" class="btn-primary"><i class="fa-solid fa-sliders"></i> New Multi-Item Adjustment</button>
+        <button id="btn-exp-adj" class="btn-secondary"><i class="fa-solid fa-file-excel text-emerald-600"></i> ${i18n.t('export_excel')}</button>
+        <label class="btn-secondary cursor-pointer"><i class="fa-solid fa-file-import text-blue-600"></i> ${i18n.t('import_excel')}<input type="file" id="inp-imp-adj" accept=".xlsx,.csv" class="hidden" /></label>
+      </div>
+      <input id="adj-search" class="input-field w-52 text-xs" placeholder="Search Ref, Reason..." />
     </div>
 
     <div class="card overflow-x-auto">
       <table class="w-full text-xs text-left">
         <thead class="bg-slate-50 border-b text-slate-600">
-          <tr><th class="p-3">Ref No</th><th class="p-3">Date</th><th class="p-3">Warehouse</th><th class="p-3">Product</th><th class="p-3">Delta Qty</th><th class="p-3">Reason / Remarks</th><th class="p-3 text-right">Actions</th></tr>
+          <tr>
+            <th class="p-3">Ref No (Click for Details)</th><th class="p-3">Date</th>
+            <th class="p-3">Locations &amp; Items Adjusted</th><th class="p-3 text-right">Net Qty</th>
+            <th class="p-3">Reason / Remarks</th><th class="p-3 text-right">Actions</th>
+          </tr>
         </thead>
-        <tbody class="divide-y">
-          ${!adjustments.length ? `<tr><td colspan="7" class="p-8 text-center text-slate-400">No stock adjustments recorded.</td></tr>` :
-            adjustments.slice().reverse().map(a => `
-              <tr class="hover:bg-slate-50">
-                <td class="p-3 font-mono font-bold">${a.adjNo}</td>
-                <td class="p-3">${a.date}</td>
-                <td class="p-3">${a.warehouseName}</td>
-                <td class="p-3 font-semibold">${a.productName}</td>
-                <td class="p-3 font-bold ${a.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}" data-sort="${a.delta}">${a.delta >= 0 ? '+' : ''}${a.delta}</td>
-                <td class="p-3 text-slate-500 max-w-[200px] truncate">${a.reason || '-'}</td>
-                <td class="p-3 text-right space-x-2 whitespace-nowrap">
-                  ${canMod() ? `<button data-ed-adj="${a.id}" class="text-blue-600 font-semibold">Edit</button><button data-dl-adj="${a.id}" class="text-rose-600">Delete</button>` : ''}
-                </td>
-              </tr>`).join('')}
-        </tbody>
+        <tbody id="adj-tbody" class="divide-y"></tbody>
       </table>
     </div>
   `;
 
-  const applyAdj = async (prodId, whId, delta) => {
+  const applyAdjStock = async (prodId, whId, delta) => {
     const allProds = await DB.getAll('products');
     const p = allProds.find(x => x.id === prodId);
     if (!p) return;
@@ -782,81 +918,233 @@ export async function renderAdjustments(container) {
     await DB.save('products', p);
   };
 
+  const reverseAdjustment = async (adj) => {
+    const items = getAdjustmentItems(adj);
+    for (const it of items) {
+      await applyAdjStock(it.productId, it.warehouseId, -Number(it.delta || 0));
+      if (Number(it.delta) < 0) await FIFO.reverseConsumption(it.fifoBreakdown || []);
+    }
+    await FIFO.removeByRef(adj.adjNo);
+  };
+
   const openAdjModal = (existing = null) => {
-    const a = existing || { date: Utils.today(), productId: products[0]?.id, warehouseId: warehouses[0]?.id, delta: 1, reason: '' };
-    Utils.openModal(existing ? `Edit Adjustment: ${a.adjNo}` : 'New Stock Adjustment (FIFO Synced)', `
-      <form id="f-adj" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="text-xs font-semibold">Date</label><input id="adj-date" type="date" class="input-field" value="${a.date}" required></div>
-          <div><label class="text-xs font-semibold">Warehouse</label><select id="adj-wh" class="input-field">${warehouses.map(w => `<option value="${w.id}" ${w.id === a.warehouseId ? 'selected' : ''}>${w.name}</option>`).join('')}</select></div>
+    if (!products.length || !warehouses.length) return Utils.toast('Add products and warehouses first', 'error');
+    const a = existing || {
+      date: Utils.today(), reason: '',
+      items: [{ productId: products[0].id, warehouseId: warehouses[0].id, type: 'ADD', qty: 1 }]
+    };
+    const lines = JSON.parse(JSON.stringify(getAdjustmentItems(a).map(i => ({
+      productId: i.productId,
+      warehouseId: i.warehouseId || warehouses[0].id,
+      type: Number(i.delta ?? 1) < 0 ? 'SUB' : 'ADD',
+      qty: Math.abs(Number(i.delta ?? i.qty ?? 1)) || 1
+    }))));
+
+    Utils.openModal(existing ? `Edit Adjustment: ${a.adjNo}` : 'New Multi-Item, Multi-Location Stock Adjustment', `
+      <form id="f-adj" class="space-y-3" novalidate>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div><label class="text-xs font-semibold">Adjustment Date</label><input id="adj-date" type="date" class="input-field" value="${a.date}"></div>
+          <div class="md:col-span-2"><label class="text-xs font-semibold">Reason / Audit Remarks (Paragraph) *</label><textarea id="adj-reason" rows="2" class="input-field" placeholder="Physical cycle count, damage, expired stock...">${a.reason || ''}</textarea></div>
         </div>
-        <div><label class="text-xs font-semibold">Product</label><select id="adj-prod" class="input-field">${products.map(p => `<option value="${p.id}" ${p.id === a.productId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}</select></div>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="text-xs font-semibold">Adjustment Type</label><select id="adj-type" class="input-field"><option value="ADD" ${a.delta >= 0 ? 'selected' : ''}>Add Stock (+)</option><option value="SUB" ${a.delta < 0 ? 'selected' : ''}>Deduct / Damage (-)</option></select></div>
-          <div><label class="text-xs font-semibold">Quantity</label><input id="adj-qty" type="number" min="1" class="input-field" value="${Math.abs(a.delta) || 1}" required></div>
+
+        <div class="flex justify-between items-center pt-2 border-t">
+          <span class="text-xs font-bold text-slate-700">Adjustment Lines (Any Product × Any Warehouse)</span>
+          <button type="button" id="adj-add-ln" class="btn-primary text-xs py-1"><i class="fa-solid fa-plus"></i> Add Line</button>
         </div>
-        <div><label class="text-xs font-semibold">Reason / Audit Remarks (Paragraph) *</label><textarea id="adj-reason" rows="3" class="input-field" placeholder="Damage, Expired, Physical Cycle Count..." required>${a.reason || ''}</textarea></div>
-        <div class="flex justify-end gap-2 pt-2 border-t"><button type="submit" class="btn-primary">Save Adjustment</button></div>
-      </form>`, 'md');
+
+        <div class="border rounded-xl overflow-x-auto max-h-64">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b text-slate-600">
+              <tr>
+                <th class="p-2 min-w-[200px]">Product</th>
+                <th class="p-2 min-w-[165px]">Warehouse / Location</th>
+                <th class="p-2 min-w-[130px]">Action</th>
+                <th class="p-2 w-24 text-center">Qty</th>
+                <th class="p-2 w-10"></th>
+              </tr>
+            </thead>
+            <tbody id="adj-lines-body" class="divide-y"></tbody>
+          </table>
+        </div>
+
+        <div class="flex justify-between items-center pt-2 border-t">
+          <div id="adj-sum" class="text-xs font-bold text-slate-600"></div>
+          <div class="flex gap-2">
+            <button type="button" onclick="window.ERP.closeModal()" class="btn-secondary">${i18n.t('cancel')}</button>
+            <button type="submit" class="btn-primary"><i class="fa-solid fa-check"></i> Save Adjustment</button>
+          </div>
+        </div>
+      </form>
+    `, 'xl');
+
+    const updateSummary = () => {
+      const adds = lines.filter(l => l.type === 'ADD').reduce((a, b) => a + Number(b.qty || 0), 0);
+      const subs = lines.filter(l => l.type === 'SUB').reduce((a, b) => a + Number(b.qty || 0), 0);
+      document.getElementById('adj-sum').innerHTML = `${lines.length} line(s) • <span class="text-emerald-600">+${adds} Added</span> / <span class="text-rose-600">-${subs} Deducted</span>`;
+    };
+
+    const renderLines = () => {
+      const tbody = document.getElementById('adj-lines-body');
+      tbody.innerHTML = lines.map((l, idx) => `
+        <tr>
+          <td class="p-1.5">
+            <select data-ap="${idx}" class="input-field line-prod-select text-xs py-1">
+              ${products.map(p => `<option value="${p.id}" ${p.id === l.productId ? 'selected' : ''}>${p.name} (${p.sku})</option>`).join('')}
+            </select>
+          </td>
+          <td class="p-1.5">
+            <select data-aw="${idx}" class="input-field line-wh-select text-xs py-1">
+              ${warehouses.map(w => {
+                const cur = Number(products.find(p => p.id === l.productId)?.stock?.[w.id] || 0);
+                return `<option value="${w.id}" ${w.id === l.warehouseId ? 'selected' : ''}>${w.code || w.name} (Now: ${cur})</option>`;
+              }).join('')}
+            </select>
+          </td>
+          <td class="p-1.5">
+            <select data-at="${idx}" class="input-field text-xs py-1 font-semibold ${l.type === 'SUB' ? 'text-rose-600' : 'text-emerald-700'}">
+              <option value="ADD" ${l.type === 'ADD' ? 'selected' : ''}>Add (+)</option>
+              <option value="SUB" ${l.type === 'SUB' ? 'selected' : ''}>Deduct (-)</option>
+            </select>
+          </td>
+          <td class="p-1.5"><input type="number" min="1" data-aq="${idx}" class="input-field line-qty-input text-xs py-1 mx-auto" value="${l.qty}"></td>
+          <td class="p-1.5 text-center"><button type="button" data-arm="${idx}" class="text-rose-500 p-1"><i class="fa-solid fa-trash"></i></button></td>
+        </tr>`).join('');
+
+      tbody.querySelectorAll('[data-ap]').forEach(el => el.onchange = () => { lines[el.dataset.ap].productId = el.value; renderLines(); });
+      tbody.querySelectorAll('[data-aw]').forEach(el => el.onchange = () => { lines[el.dataset.aw].warehouseId = el.value; });
+      tbody.querySelectorAll('[data-at]').forEach(el => el.onchange = () => { lines[el.dataset.at].type = el.value; updateSummary(); });
+      tbody.querySelectorAll('[data-aq]').forEach(el => el.oninput = () => { lines[el.dataset.aq].qty = Math.max(0, Number(el.value) || 0); updateSummary(); });
+      tbody.querySelectorAll('[data-arm]').forEach(el => el.onclick = () => { lines.splice(el.dataset.arm, 1); renderLines(); });
+      updateSummary();
+    };
+
+    renderLines();
+    document.getElementById('adj-add-ln').onclick = () => { lines.push({ productId: products[0].id, warehouseId: warehouses[0].id, type: 'ADD', qty: 1 }); renderLines(); };
 
     document.getElementById('f-adj').onsubmit = async (e) => {
       e.preventDefault();
-      const prodId = document.getElementById('adj-prod').value;
-      const whId = document.getElementById('adj-wh').value;
-      const delta = (document.getElementById('adj-type').value === 'SUB' ? -1 : 1) * Math.abs(Number(document.getElementById('adj-qty').value));
-      const prod = products.find(p => p.id === prodId);
-      const adjNo = existing?.adjNo || Utils.genDocNo('ADJ');
+      try {
+        const reason = document.getElementById('adj-reason').value.trim();
+        if (!reason) return Utils.toast('Please enter a reason for adjustment', 'error');
+        const validLines = lines.filter(l => l.productId && l.warehouseId && Number(l.qty) > 0);
+        if (!validLines.length) return Utils.toast('Add at least one line with qty > 0', 'error');
 
-      if (existing) {
-        await applyAdj(existing.productId, existing.warehouseId, -Number(existing.delta));
-        if (existing.delta > 0) await FIFO.removeByRef(existing.adjNo);
-        else await FIFO.reverseConsumption(existing.fifoBreakdown || []);
+        if (existing) await reverseAdjustment(existing);
+
+        const date = document.getElementById('adj-date').value || Utils.today();
+        const adjNo = existing?.adjNo || Utils.genDocNo('ADJ');
+        const enriched = [];
+        let netDelta = 0;
+
+        for (const l of validLines) {
+          const prod = products.find(p => p.id === l.productId);
+          const wh = warehouses.find(w => w.id === l.warehouseId);
+          const delta = (l.type === 'SUB' ? -1 : 1) * Math.abs(Number(l.qty));
+          netDelta += delta;
+
+          await applyAdjStock(l.productId, l.warehouseId, delta);
+          let fifoBreakdown = [];
+          if (delta > 0) {
+            await FIFO.addLayer({ productId: l.productId, warehouseId: l.warehouseId, qty: delta, unitCost: prod?.cost || 0, date, refNo: adjNo, source: 'ADJUSTMENT' });
+          } else {
+            const fRes = await FIFO.consume({ productId: l.productId, warehouseId: l.warehouseId, qty: Math.abs(delta), fallbackCost: prod?.cost || 0 });
+            fifoBreakdown = fRes.breakdown;
+          }
+          enriched.push({ productId: l.productId, productName: prod?.name || '', warehouseId: l.warehouseId, warehouseName: wh?.name || '', delta, fifoBreakdown });
+        }
+
+        await DB.save('adjustments', {
+          ...(existing || {}), adjNo, date, reason, items: enriched,
+          productName: enriched.length === 1 ? enriched[0].productName : `${enriched[0].productName} (+${enriched.length - 1} more)`,
+          warehouseName: [...new Set(enriched.map(i => i.warehouseName))].join(', '),
+          delta: netDelta
+        });
+        await Audit.log(existing ? 'ADJ_EDITED' : 'ADJ_CREATED', 'inventory', `${adjNo}: ${enriched.length} lines (Net ${netDelta})`);
+        Utils.closeModal(); Utils.toast(`Adjustment ${adjNo} saved!`); renderAdjustments(container);
+      } catch (err) {
+        Utils.toast(`Adjustment failed: ${err.message}`, 'error');
       }
-
-      await applyAdj(prodId, whId, delta);
-      let fifoBreakdown = [];
-      if (delta > 0) await FIFO.addLayer({ productId: prodId, warehouseId: whId, qty: delta, unitCost: prod?.cost || 0, date: document.getElementById('adj-date').value, refNo: adjNo, source: 'ADJUSTMENT' });
-      else {
-        const res = await FIFO.consume({ productId: prodId, warehouseId: whId, qty: Math.abs(delta), fallbackCost: prod?.cost || 0 });
-        fifoBreakdown = res.breakdown;
-      }
-
-      await DB.save('adjustments', {
-        ...(existing || {}), adjNo, date: document.getElementById('adj-date').value,
-        productId: prodId, productName: prod?.name || '',
-        warehouseId: whId, warehouseName: warehouses.find(w => w.id === whId)?.name || '',
-        delta, fifoBreakdown, reason: document.getElementById('adj-reason').value.trim()
-      });
-      await Audit.log(existing ? 'ADJ_EDITED' : 'ADJ_CREATED', 'inventory', `${adjNo}: ${prod?.name} (${delta})`);
-      Utils.closeModal(); Utils.toast(`Adjustment ${adjNo} saved!`); renderAdjustments(container);
     };
   };
 
+  const drawList = () => {
+    const q = document.getElementById('adj-search').value.trim().toLowerCase();
+    const list = adjustments.filter(a => !q || `${a.adjNo} ${a.reason || ''} ${a.productName || ''} ${a.warehouseName || ''}`.toLowerCase().includes(q)).slice().reverse();
+    const tbody = document.getElementById('adj-tbody');
+    tbody.innerHTML = !list.length
+      ? `<tr><td colspan="6" class="p-8 text-center text-slate-400">No stock adjustments recorded.</td></tr>`
+      : list.map(a => {
+          const items = getAdjustmentItems(a);
+          const net = items.reduce((s, i) => s + Number(i.delta || 0), 0);
+          return `
+            <tr class="clickable-row" data-insp-adj="${a.id}">
+              <td class="p-3 font-mono font-bold">${a.adjNo}</td>
+              <td class="p-3">${a.date}</td>
+              <td class="p-3"><div class="font-semibold">${items.map(i => `${i.productName} [${i.warehouseName}] (${i.delta >= 0 ? '+' : ''}${i.delta})`).slice(0, 2).join(', ')}</div>${items.length > 2 ? `<span class="text-[10px] text-blue-600">+${items.length - 2} more lines</span>` : ''}</td>
+              <td class="p-3 text-right font-bold ${net >= 0 ? 'text-emerald-600' : 'text-rose-600'}" data-sort="${net}">${net >= 0 ? '+' : ''}${net}</td>
+              <td class="p-3 text-slate-500 max-w-[180px] truncate">${a.reason || '-'}</td>
+              <td class="p-3 text-right whitespace-nowrap space-x-1">
+                <button data-pr-adj="${a.id}" class="btn-secondary text-[11px] py-1 px-2"><i class="fa-solid fa-print"></i></button>
+                ${canMod() ? `<button data-ed-adj="${a.id}" class="text-blue-600 font-semibold px-1">Edit</button><button data-dl-adj="${a.id}" class="text-rose-600 px-1">Delete</button>` : ''}
+              </td>
+            </tr>`;
+        }).join('');
+
+    tbody.querySelectorAll('[data-insp-adj]').forEach(tr => tr.onclick = (e) => {
+      if (e.target.closest('button')) return;
+      const a = adjustments.find(x => x.id === tr.dataset.inspAdj);
+      const items = getAdjustmentItems(a);
+      Utils.openModal(`Adjustment Details — ${a.adjNo}`, `
+        <div class="space-y-3 text-xs">
+          <div class="p-3 bg-slate-50 rounded-xl border flex justify-between"><strong>Date: ${a.date}</strong><span class="badge bg-blue-100 text-blue-700">${items.length} Line(s)</span></div>
+          <table class="w-full text-xs border rounded-xl overflow-hidden"><thead class="bg-slate-50 border-b"><tr><th class="p-2">Product</th><th class="p-2">Warehouse</th><th class="p-2 text-right">Delta Qty</th></tr></thead>
+            <tbody class="divide-y">${items.map(i => `<tr><td class="p-2 font-semibold">${i.productName}</td><td class="p-2">${i.warehouseName}</td><td class="p-2 text-right font-bold ${i.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${i.delta >= 0 ? '+' : ''}${i.delta}</td></tr>`).join('')}</tbody>
+          </table>
+          <div class="p-3 bg-slate-50 rounded-xl border"><strong>Reason:</strong><br/>${Utils.nl2br(a.reason)}</div>
+        </div>`, 'lg');
+    });
+    tbody.querySelectorAll('[data-ed-adj]').forEach(b => b.onclick = () => openAdjModal(adjustments.find(x => x.id === b.dataset.edAdj)));
+    tbody.querySelectorAll('[data-dl-adj]').forEach(b => b.onclick = async () => {
+      const a = adjustments.find(x => x.id === b.dataset.dlAdj);
+      if (!a || !confirm(`Delete adjustment ${a.adjNo} and reverse stock & FIFO?`)) return;
+      await reverseAdjustment(a);
+      await DB.remove('adjustments', a.id);
+      Utils.toast('Adjustment deleted & reversed!'); renderAdjustments(container);
+    });
+    tbody.querySelectorAll('[data-pr-adj]').forEach(b => b.onclick = () => {
+      const a = adjustments.find(x => x.id === b.dataset.prAdj);
+      const items = getAdjustmentItems(a);
+      Utils.printDocument({
+        title: 'STOCK ADJUSTMENT VOUCHER', docNo: a.adjNo, date: a.date, statusBadge: 'POSTED',
+        partyTitle: 'Audit Reason', partyName: a.reason || 'Stock Adjustment',
+        bodyHTML: `<table><thead><tr><th>Product</th><th>Warehouse</th><th style="text-align:right;">Adjusted Qty</th></tr></thead><tbody>${items.map(i => `<tr><td><strong>${i.productName}</strong></td><td>${i.warehouseName}</td><td style="text-align:right;font-weight:700;">${i.delta >= 0 ? '+' : ''}${i.delta}</td></tr>`).join('')}</tbody></table>`,
+        settings, forceA4: true
+      });
+    });
+  };
+
+  document.getElementById('adj-search').oninput = drawList;
   document.getElementById('btn-new-adj').onclick = () => openAdjModal();
-  document.getElementById('btn-exp-adj').onclick = () => ExcelTool.exportJSON(adjustments, `Stock_Adjustments_${Utils.today()}.xlsx`, 'Adjustments');
+  document.getElementById('btn-exp-adj').onclick = () => {
+    const flat = [];
+    adjustments.forEach(a => getAdjustmentItems(a).forEach(i => flat.push({ RefNo: a.adjNo, Date: a.date, Product: i.productName, Warehouse: i.warehouseName, DeltaQty: i.delta, Reason: a.reason })));
+    ExcelTool.exportJSON(flat, `Stock_Adjustments_${Utils.today()}.xlsx`, 'Adjustments');
+  };
   document.getElementById('inp-imp-adj').onchange = (e) => ExcelTool.importFile(e.target.files[0], async (rows) => {
     for (const r of rows) {
-      const p = products.find(x => x.sku === r.SKU || x.name === r.ProductName);
+      const p = products.find(x => x.sku === r.SKU || x.name === r.Product || x.name === r.ProductName);
       const w = warehouses.find(x => x.name === r.Warehouse || x.code === r.Warehouse);
       const delta = Number(r.DeltaQty) || 0;
       if (p && w && delta !== 0) {
         const adjNo = Utils.genDocNo('ADJ');
-        await applyAdj(p.id, w.id, delta);
+        await applyAdjStock(p.id, w.id, delta);
+        let fifoBreakdown = [];
         if (delta > 0) await FIFO.addLayer({ productId: p.id, warehouseId: w.id, qty: delta, unitCost: p.cost || 0, refNo: adjNo, source: 'ADJUSTMENT' });
-        else await FIFO.consume({ productId: p.id, warehouseId: w.id, qty: Math.abs(delta), fallbackCost: p.cost || 0 });
-        await DB.save('adjustments', { adjNo, date: r.Date || Utils.today(), productId: p.id, productName: p.name, warehouseId: w.id, warehouseName: w.name, delta, reason: r.Reason || 'Excel Import' });
+        else { const fr = await FIFO.consume({ productId: p.id, warehouseId: w.id, qty: Math.abs(delta), fallbackCost: p.cost || 0 }); fifoBreakdown = fr.breakdown; }
+        await DB.save('adjustments', { adjNo, date: r.Date || Utils.today(), reason: r.Reason || 'Excel Import', items: [{ productId: p.id, productName: p.name, warehouseId: w.id, warehouseName: w.name, delta, fifoBreakdown }], productName: p.name, warehouseName: w.name, delta });
       }
     }
     renderAdjustments(container);
   });
-  container.querySelectorAll('[data-ed-adj]').forEach(b => b.onclick = () => openAdjModal(adjustments.find(x => x.id === b.dataset.edAdj)));
-  container.querySelectorAll('[data-dl-adj]').forEach(b => b.onclick = async () => {
-    const a = adjustments.find(x => x.id === b.dataset.dlAdj);
-    if (!a || !confirm(`Delete adjustment ${a.adjNo} and reverse FIFO & stock?`)) return;
-    await applyAdj(a.productId, a.warehouseId, -Number(a.delta));
-    if (a.delta > 0) await FIFO.removeByRef(a.adjNo);
-    else await FIFO.reverseConsumption(a.fifoBreakdown || []);
-    await DB.remove('adjustments', a.id);
-    renderAdjustments(container);
-  });
+  drawList();
 }
