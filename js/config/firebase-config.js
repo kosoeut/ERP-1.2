@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { initializeFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
 export const USE_FIREBASE = true;
@@ -17,7 +17,11 @@ let app = null, firestore = null, auth = null;
 
 if (USE_FIREBASE) {
   app = initializeApp(firebaseConfig);
-  firestore = getFirestore(app);
+  // Restrictive ISP/VPN များတွင် WebChannel Timeout မဖြစ်စေရန် Long Polling ဖွင့်ထားသည်
+  firestore = initializeFirestore(app, {
+    experimentalForceLongPolling: true,
+    useFetchStreams: false
+  });
   auth = getAuth(app);
 }
 
