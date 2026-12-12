@@ -30,7 +30,6 @@ export const Utils = {
     return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\n/g, '<br/>');
   },
 
-  // Universal Table Column Sorting for EVERY List in the App (#12)
   enableTableSort(root = document) {
     root.querySelectorAll('table').forEach(table => {
       if (table.dataset.sortReady === '1') return;
@@ -80,7 +79,6 @@ export const Utils = {
     });
   },
 
-  // Discount Calculator Helper (% or Fixed Amount) (#7)
   calcDiscount(baseAmount, value, type = 'amt') {
     const base = Math.max(0, Number(baseAmount) || 0);
     const val = Math.max(0, Number(value) || 0);
@@ -88,7 +86,7 @@ export const Utils = {
     return Math.min(base, val);
   },
 
-  compressImage(file, maxWidth = 420, quality = 0.78) {
+  compressImage(file, maxWidth = 420, quality = 0.82) {
     return new Promise((resolve, reject) => {
       if (!file) return resolve('');
       const reader = new FileReader();
@@ -99,8 +97,11 @@ export const Utils = {
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(img.width * scale);
           canvas.height = Math.round(img.height * scale);
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', quality));
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const keepAlpha = file.type === 'image/png' || file.type === 'image/webp' || file.type === 'image/svg+xml';
+          resolve(canvas.toDataURL(keepAlpha ? 'image/png' : 'image/jpeg', quality));
         };
         img.onerror = reject;
         img.src = e.target.result;
@@ -127,8 +128,8 @@ export const Utils = {
     if (brand.logoUrl) {
       if (authLogo) authLogo.innerHTML = `<img src="${brand.logoUrl}" alt="Logo" class="brand-logo-login mx-auto" />`;
       if (sideLogo) {
-        sideLogo.className = 'w-10 h-10 rounded-xl bg-white flex items-center justify-center shrink-0 overflow-hidden p-0.5 shadow';
-        sideLogo.innerHTML = `<img src="${brand.logoUrl}" alt="Logo" class="brand-logo-sidebar" />`;
+        sideLogo.className = 'w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0 overflow-hidden p-0.5 shadow';
+        sideLogo.innerHTML = `<img src="${brand.logoUrl}" alt="Logo" class="w-full h-full object-contain" />`;
       }
       if (mobLogo) {
         mobLogo.classList.remove('hidden'); mobLogo.classList.add('flex');
@@ -144,7 +145,6 @@ export const Utils = {
     } catch (_) {}
   },
 
-  // Modernized Professional Document Print Engine (#16)
   printDocument({ title, docNo, date, dueDate, statusBadge = '', partyTitle, partyName, partyMeta = '', bodyHTML, totalsHTML = '', settings = {}, forceA4 = false }) {
     const pc = settings.printConfig || {};
     const layout = forceA4 ? 'a4_modern' : (pc.layout || 'a4_modern');
@@ -157,7 +157,7 @@ export const Utils = {
       area.innerHTML = `
         <div class="print-thermal">
           <div style="text-align:center;margin-bottom:8px;">
-            ${pc.showLogo !== false && settings.logoUrl ? `<img src="${settings.logoUrl}" style="max-height:42px;margin:0 auto 4px;object-fit:contain;">` : ''}
+            ${pc.showLogo !== false && settings.logoUrl ? `<img src="${settings.logoUrl}" style="max-height:42px;margin:0 auto 4px;object-fit:contain;background:transparent;">` : ''}
             <div style="font-weight:800;font-size:14px;">${settings.companyName || 'SmartBiz ERP'}</div>
             <div>${this.nl2br(settings.address)}</div>
             <div>Tel: ${settings.phone || ''}</div>
@@ -174,12 +174,11 @@ export const Utils = {
     } else {
       area.innerHTML = `
         <div class="print-a4" style="font-size:${fontSize}px;">
-          <!-- Top Accent Bar -->
           <div style="height:6px;background:${accent};border-radius:3px;margin-bottom:14px;"></div>
 
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;gap:16px;">
             <div style="display:flex;gap:14px;align-items:center;">
-              ${pc.showLogo !== false && settings.logoUrl ? `<img src="${settings.logoUrl}" class="print-logo" style="max-height:${logoH}px;">` : ''}
+              ${pc.showLogo !== false && settings.logoUrl ? `<img src="${settings.logoUrl}" class="print-logo" style="max-height:${logoH}px;background:transparent;">` : ''}
               <div>
                 <h1 style="font-size:21px;font-weight:800;color:#0f172a;margin:0;letter-spacing:-0.02em;">${settings.companyName || 'SmartBiz ERP'}</h1>
                 <p style="font-size:11px;color:#475569;margin:3px 0;line-height:1.4;">${this.nl2br(settings.address)}</p>
@@ -194,7 +193,6 @@ export const Utils = {
             </div>
           </div>
 
-          <!-- Two-Column Metadata Box -->
           <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:14px;">
             <div>
               <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.05em;">${partyTitle}</div>
@@ -210,7 +208,6 @@ export const Utils = {
 
           ${bodyHTML}
 
-          <!-- Notes, Bank Info & Totals -->
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-top:16px;gap:20px;page-break-inside:avoid;">
             <div style="flex:1;font-size:10.5px;color:#475569;line-height:1.5;">
               ${pc.showBankInfo && settings.bankInfo ? `<div style="margin-bottom:8px;padding:8px 10px;background:#f8fafc;border-left:3px solid ${accent};"><strong>Payment / Bank Details:</strong><br/>${this.nl2br(settings.bankInfo)}</div>` : ''}
@@ -234,7 +231,7 @@ export const Utils = {
     setTimeout(() => window.print(), 160);
   },
 
-  // DHL-Style Scannable Barcode Waybill Printer (#18)
+  // DHL-Style Scannable Barcode Waybill (Transparent Logo Background Fixed!)
   printDHLWaybill(d, settings = {}) {
     if (!d) return;
     const area = document.getElementById('print-area');
@@ -244,11 +241,11 @@ export const Utils = {
     area.innerHTML = `
       <div class="dhl-waybill">
         <div class="dhl-header">
-          <div style="display:flex;align-items:center;gap:10px;">
-            ${settings.logoUrl ? `<img src="${settings.logoUrl}" style="max-height:38px;background:#fff;padding:2px 5px;border-radius:4px;">` : ''}
+          <div style="display:flex;align-items:center;gap:12px;">
+            ${settings.logoUrl ? `<img src="${settings.logoUrl}" style="max-height:44px;max-width:140px;width:auto;object-fit:contain;background:transparent;">` : ''}
             <div>
               <div style="font-size:18px;font-weight:900;letter-spacing:0.04em;color:#d40511;">EXPRESS WAYBILL</div>
-              <div style="font-size:10px;font-weight:700;">${settings.companyName || 'SmartBiz Logistics'}</div>
+              <div style="font-size:10.5px;font-weight:700;">${settings.companyName || 'SmartBiz Logistics'}</div>
             </div>
           </div>
           <div style="text-align:right;">
@@ -257,14 +254,12 @@ export const Utils = {
           </div>
         </div>
 
-        <!-- Scannable CODE128 Barcode Band -->
         <div class="dhl-barcode-band">
           <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#475569;margin-bottom:2px;">WAYBILL / TRACKING NUMBER (SCAN TO VERIFY)</div>
           <svg id="dhl-bc-svg"></svg>
           <div style="font-size:11px;font-weight:800;margin-top:2px;">DO: ${d.deliveryNo} ${d.refDocNo ? ' | REF INV: ' + d.refDocNo : ''}</div>
         </div>
 
-        <!-- Shipper & Consignee Split -->
         <div class="dhl-grid-2">
           <div class="dhl-cell">
             <div style="font-size:9.5px;font-weight:800;background:#0f172a;color:#fff;display:inline-block;padding:1px 6px;margin-bottom:4px;">1. FROM (SHIPPER)</div>
@@ -280,7 +275,6 @@ export const Utils = {
           </div>
         </div>
 
-        <!-- Shipment Specs Grid -->
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;border-bottom:1.5px solid #0f172a;text-align:center;">
           <div class="dhl-cell"><div style="font-size:9px;color:#64748b;font-weight:700;">PIECES</div><div style="font-size:14px;font-weight:800;">${totalPieces}</div></div>
           <div class="dhl-cell"><div style="font-size:9px;color:#64748b;font-weight:700;">WEIGHT</div><div style="font-size:14px;font-weight:800;">${d.weightKg || '-'} kg</div></div>
@@ -288,7 +282,6 @@ export const Utils = {
           <div class="dhl-cell"><div style="font-size:9px;color:#64748b;font-weight:700;">COD / FEE</div><div style="font-size:13px;font-weight:800;color:#d40511;">${this.formatMoney(d.codAmount || d.deliveryFee || 0)}</div></div>
         </div>
 
-        <!-- Manifest Items -->
         <table class="dhl-table">
           <thead><tr><th>#</th><th>Item Description</th><th>Pickup Location</th><th style="text-align:right;">Qty</th></tr></thead>
           <tbody>
@@ -296,7 +289,6 @@ export const Utils = {
           </tbody>
         </table>
 
-        <!-- Proof of Delivery (E-Signature + Receiver) -->
         <div class="dhl-grid-2" style="border-bottom:none;">
           <div class="dhl-cell">
             <div style="font-size:9.5px;font-weight:800;color:#475569;">DISPATCH NOTES / INSTRUCTIONS</div>
