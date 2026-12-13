@@ -220,6 +220,27 @@ export async function renderSettings(container, initialTab = 'company') {
       const pwWrap = document.getElementById('u-pw-wrap');
       const pwInput = document.getElementById('u-pw');
       mkLogin.onchange = () => { pwWrap.classList.toggle('hidden', !mkLogin.checked); };
+      const allChk = document.getElementById('u-all');
+      const rightIds = ['u-cost', 'u-pnl', 'u-gp', 'u-ced', 'u-act'];
+      const permChks = [...document.querySelectorAll('input[name="uperm"]')];
+
+      const setAllBoxes = (checked) => {
+        rightIds.forEach(id => { document.getElementById(id).checked = checked; });
+        permChks.forEach(c => { c.checked = checked; });
+      };
+
+      allChk.onchange = () => setAllBoxes(allChk.checked);
+
+      [...rightIds.map(id => document.getElementById(id)), ...permChks].forEach(el => {
+        el.onchange = () => {
+          if (!el.checked) allChk.checked = false;
+          else if (rightIds.every(id => document.getElementById(id).checked) && permChks.every(c => c.checked)) {
+            allChk.checked = true;
+          }
+        };
+      });
+
+      if (allChk.checked) setAllBoxes(true);
 
       document.getElementById('f-usr').onsubmit = async (e) => {
         e.preventDefault();
