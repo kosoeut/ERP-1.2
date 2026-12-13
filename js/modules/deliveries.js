@@ -24,6 +24,62 @@ function calcStatusFromItems(items = []) {
   return { ordered, delivered, status };
 }
 
+// Forward Sync: Adds deliveredQty from a created/edited Delivery into linked Sales Order
+export async function syncSaleFromDelivery(delivery) {
+  if (!delivery?.refDocNo) return null;
+  const delItems = delivery.items || [];
+  if (!delItems.length) return null;
+
+  const sales = await DB.getAll('sales');
+  const sale = sales.find(s => s.invoiceNo === delivery.refDocNo);
+  if (!sale || !Array.isArray(sale.items)) return null;
+
+  sale.items = sale.items.map(i => ({
+    ...i,
+    qty: Number(i.qty || 0),
+    deliveredQty: i.deliveredQty !== undefined ? Number(i.deliveredQty) : Number(i.qty || 0)
+  }));
+
+  for (const di of delItems) {
+    let toAdd = Number(di.qty || 0);
+    if (toAdd <= 0) continue;
+
+    if (di.lineIndex !== undefined && sale.items[di.lineIndex]?.productId === di.productId) {
+      const ln = sale.items[di.lineIndex];
+      const maxAdd = Math.max(0, ln.qty - ln.deliveredQty);
+      const add = Math.min(maxAdd, toAdd);
+      ln.deliveredQty += add;
+      ln.fifoLineCost = Number(ln.fifoLineCost || 0) + (add * Number(di.cost || ln.cost || 0));
+      toAdd -= add;
+    }
+
+    if (toAdd > 0) {
+      for (const ln of sale.items) {
+        if (toAdd <= 0) break;
+        if (ln.productId === di.productId) {
+          const maxAdd = Math.max(0, ln.qty - ln.deliveredQty);
+          const add = Math.min(maxAdd, toAdd);
+          if (add > 0) {
+            ln.deliveredQty += add;
+            ln.fifoLineCost = Number(ln.fifoLineCost || 0) + (add * Number(di.cost || ln.cost || 0));
+            toAdd -= add;
+          }
+        }
+      }
+    }
+  }
+
+  const st = calcStatusFromItems(sale.items);
+  sale.deliveryStatus = st.status;
+  if (Number(delivery.fifoCogs || 0) > 0) {
+    sale.fifoCogs = Number(sale.fifoCogs || 0) + Number(delivery.fifoCogs);
+    sale.fifoBreakdown = [...(sale.fifoBreakdown || []), ...(delivery.fifoBreakdown || [])];
+  }
+  await DB.save('sales', sale);
+  return { invoiceNo: sale.invoiceNo, status: st.status, delivered: st.delivered, ordered: st.ordered };
+}
+
+// Reverse Sync: Restores stock, FIFO & rolls back linked Sales Order deliveredQty/status on delete
 export async function deleteDeliveryWithSync(delivery) {
   if (!delivery) return null;
   let updatedSaleInfo = null;
@@ -126,8 +182,8 @@ function buildManifestRows(items) {
 }
 
 export async function renderDeliveries(container) {
-  const [deliveries, sales, settingsList] = await Promise.all([
-    DB.getAll('deliveries'), DB.getAll('sales'), DB.getAll('settings')
+  const [deliveries, sales, products, warehouses, settingsList] = await Promise.all([
+    DB.getAll('deliveries'), DB.getAll('sales'), DB.getAll('products'), DB.getAll('warehouses'), DB.getAll('settings')
   ]);
   const settings = settingsList[0] || {};
 
@@ -363,30 +419,51 @@ export async function renderDeliveries(container) {
   };
 
   const openDeliveryModal = (existing = null) => {
+    const defWh = warehouses[0]?.id || '';
     const d = existing || {
       date: Utils.today(), trackingNo: 'AWB' + Date.now().toString().slice(-8),
-      refDocNo: sales[sales.length - 1]?.invoiceNo || '',
-      customerName: '', customerPhone: '', address: '', method: 'Company Delivery Van',
+      refDocNo: '', customerName: '', customerPhone: '', address: '', method: 'Company Delivery Van',
       status: 'Pending', driverName: '', pieces: 1, weightKg: 1, deliveryFee: 0, codAmount: 0,
       receiverName: '', notes: '', items: []
     };
-    const saleOpts = sales.slice().reverse().map(s => `<option value="${s.invoiceNo}" ${s.invoiceNo === d.refDocNo ? 'selected' : ''}>${s.invoiceNo} (${s.customerName})</option>`).join('');
+    let manifestLines = JSON.parse(JSON.stringify(existing?.items || []));
+
+    const saleOpts = sales.slice().reverse().map(s => {
+      const st = calcStatusFromItems(s.items || []);
+      return `<option value="${s.invoiceNo}" ${s.invoiceNo === d.refDocNo ? 'selected' : ''}>${s.invoiceNo} — ${s.customerName} [${st.status}: ${st.delivered}/${st.ordered}]</option>`;
+    }).join('');
     const statusOpts = [...STEPS, 'Failed'].map(s => `<option value="${s}" ${s === d.status ? 'selected' : ''}>${s}</option>`).join('');
     const methOpts = ['Company Delivery Van', 'Courier / Express', 'Self-Pickup', 'Cross-Location Pickup'].map(m => `<option value="${m}" ${m === d.method ? 'selected' : ''}>${m}</option>`).join('');
 
-    Utils.openModal(existing ? `Edit Delivery: ${d.deliveryNo}` : 'Create Delivery Order & Waybill', `
+    Utils.openModal(existing ? 'Edit Delivery: ' + d.deliveryNo : 'New Delivery Order & Waybill (Syncs to Sales Order)', `
       <form id="f-del" class="space-y-3" novalidate>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <div><label class="text-[11px] font-semibold">Date</label><input id="dl-date" type="date" class="input-field text-xs" value="${d.date}"></div>
           <div><label class="text-[11px] font-semibold">AWB / Barcode</label><input id="dl-trk" class="input-field text-xs font-mono" value="${d.trackingNo || ''}"></div>
-          <div><label class="text-[11px] font-semibold">Ref Invoice</label><select id="dl-ref" class="input-field text-xs" ${existing ? 'disabled' : ''}><option value="">-- Standalone --</option>${saleOpts}</select></div>
+          <div><label class="text-[11px] font-semibold">Ref Sales Order (SO)</label>
+            <select id="dl-ref" class="input-field text-xs" ${existing ? 'disabled' : ''}><option value="">-- Standalone Delivery --</option>${saleOpts}</select>
+          </div>
           <div><label class="text-[11px] font-semibold">Status</label><select id="dl-st" class="input-field text-xs">${statusOpts}</select></div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="text-xs font-semibold">Customer Name *</label><input id="dl-cname" class="input-field" value="${d.customerName || ''}"></div>
           <div><label class="text-xs font-semibold">Phone</label><input id="dl-cph" class="input-field" value="${d.customerPhone || ''}"></div>
         </div>
-        <div><label class="text-xs font-semibold">Delivery Address (Paragraph)</label><textarea id="dl-addr" rows="3" class="input-field">${d.address || ''}</textarea></div>
+        <div><label class="text-xs font-semibold">Delivery Address (Paragraph)</label><textarea id="dl-addr" rows="2" class="input-field">${d.address || ''}</textarea></div>
+
+        <div class="border rounded-xl overflow-x-auto">
+          <div class="px-3 py-2 bg-slate-50 border-b flex justify-between items-center">
+            <span class="text-xs font-bold text-slate-700"><i class="fa-solid fa-boxes-stacked mr-1 text-blue-600"></i> Dispatch Items (Updates Linked Sales Order Delivered Qty)</span>
+            ${!existing ? `<button type="button" id="dl-add-item" class="btn-secondary text-[11px] py-1 px-2">+ Add Item</button>` : ''}
+          </div>
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50/60 border-b text-slate-600">
+              <tr><th class="p-2">Product</th><th class="p-2">Pickup WH</th><th class="p-2 text-right">SO Left</th><th class="p-2 text-center w-28">Deliver Qty</th><th class="p-2 w-8"></th></tr>
+            </thead>
+            <tbody id="dl-items-body" class="divide-y"></tbody>
+          </table>
+        </div>
+
         <div class="grid grid-cols-2 md:grid-cols-5 gap-2.5">
           <div><label class="text-[11px] font-semibold">Delivery Option</label><select id="dl-meth" class="input-field text-xs">${methOpts}</select></div>
           <div><label class="text-[11px] font-semibold">Driver / Courier</label><input id="dl-drv" class="input-field text-xs" value="${d.driverName || ''}"></div>
@@ -397,30 +474,137 @@ export async function renderDeliveries(container) {
         <div><label class="text-[11px] font-semibold">Dispatch Remarks (Paragraph)</label><textarea id="dl-note" rows="2" class="input-field">${d.notes || ''}</textarea></div>
         <div class="flex justify-end gap-2 pt-2 border-t">
           <button type="button" onclick="window.ERP.closeModal()" class="btn-secondary">${i18n.t('cancel')}</button>
-          <button type="submit" class="btn-primary">Save Delivery Order</button>
+          <button type="submit" id="btn-dl-sub" class="btn-primary"><i class="fa-solid fa-check"></i> Save &amp; Sync SO</button>
         </div>
-      </form>`, 'lg');
+      </form>`, 'xl');
 
-    const syncSale = () => {
-      const s = sales.find(x => x.invoiceNo === document.getElementById('dl-ref').value);
-      if (s && !existing) {
-        document.getElementById('dl-cname').value = s.customerName || '';
-        document.getElementById('dl-addr').value = s.deliveryAddress || '';
-        document.getElementById('dl-fee').value = s.deliveryFee || 0;
+    const renderManifestEditor = () => {
+      const tbody = document.getElementById('dl-items-body');
+      if (!manifestLines.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="p-3 text-center text-slate-400">Select a Reference Sales Order to auto-load remaining items, or click "+ Add Item".</td></tr>`;
+        return;
       }
+      tbody.innerHTML = manifestLines.map((it, idx) => {
+        const prod = products.find(p => p.id === it.productId);
+        const maxRem = it.maxRem !== undefined ? Number(it.maxRem) : '';
+        return `<tr>
+          <td class="p-1.5 font-semibold">${it.name || prod?.name || ''}</td>
+          <td class="p-1.5">
+            <select data-dlwh="${idx}" class="input-field text-xs py-1" ${existing ? 'disabled' : ''}>
+              ${warehouses.map(w => `<option value="${w.id}" ${w.id === it.warehouseId ? 'selected' : ''}>${w.code || w.name} (Stk: ${Number(prod?.stock?.[w.id] || 0)})</option>`).join('')}
+            </select>
+          </td>
+          <td class="p-2 text-right font-bold text-amber-700">${maxRem !== '' ? maxRem : '-'}</td>
+          <td class="p-1.5"><input type="number" min="0" ${maxRem !== '' ? `max="${maxRem}"` : ''} step="any" value="${it.qty}" data-dlq="${idx}" class="input-field line-qty-input text-xs py-1 mx-auto" ${existing ? 'disabled' : ''}></td>
+          <td class="p-1.5 text-center">${!existing ? `<button type="button" data-dlrm="${idx}" class="text-rose-500 p-1"><i class="fa-solid fa-trash"></i></button>` : ''}</td>
+        </tr>`;
+      }).join('');
+
+      tbody.querySelectorAll('[data-dlwh]').forEach(el => el.onchange = () => {
+        const idx = Number(el.dataset.dlwh);
+        manifestLines[idx].warehouseId = el.value;
+        manifestLines[idx].warehouseName = warehouses.find(w => w.id === el.value)?.name || el.value;
+      });
+      tbody.querySelectorAll('[data-dlq]').forEach(el => el.oninput = () => {
+        const idx = Number(el.dataset.dlq);
+        manifestLines[idx].qty = Math.max(0, Number(el.value) || 0);
+        const tot = manifestLines.reduce((a, x) => a + Number(x.qty || 0), 0);
+        if (tot > 0) document.getElementById('dl-pcs').value = tot;
+      });
+      tbody.querySelectorAll('[data-dlrm]').forEach(el => el.onclick = () => {
+        manifestLines.splice(Number(el.dataset.dlrm), 1);
+        renderManifestEditor();
+      });
     };
-    document.getElementById('dl-ref').onchange = syncSale;
-    if (!existing) syncSale();
+
+    const loadFromRefSale = () => {
+      if (existing) { renderManifestEditor(); return; }
+      const s = sales.find(x => x.invoiceNo === document.getElementById('dl-ref').value);
+      if (!s) { manifestLines = []; renderManifestEditor(); return; }
+      document.getElementById('dl-cname').value = s.customerName || '';
+      document.getElementById('dl-addr').value = s.deliveryAddress || '';
+      document.getElementById('dl-fee').value = s.deliveryFee || 0;
+      manifestLines = (s.items || []).map((it, idx) => {
+        const ord = Number(it.qty || 0);
+        const del = it.deliveredQty !== undefined ? Number(it.deliveredQty) : ord;
+        const rem = Math.max(0, ord - del);
+        return {
+          lineIndex: idx, productId: it.productId, name: it.name,
+          warehouseId: it.warehouseId || defWh, warehouseName: it.warehouseName || '',
+          maxRem: rem, qty: rem, cost: Number(it.cost || 0)
+        };
+      }).filter(x => x.maxRem > 0);
+      const tot = manifestLines.reduce((a, x) => a + x.qty, 0);
+      if (tot > 0) document.getElementById('dl-pcs').value = tot;
+      renderManifestEditor();
+    };
+
+    document.getElementById('dl-ref').onchange = loadFromRefSale;
+    const addBtn = document.getElementById('dl-add-item');
+    if (addBtn) {
+      addBtn.onclick = () => {
+        if (!products.length) return Utils.toast('Add products first', 'error');
+        const p = products[0];
+        manifestLines.push({ productId: p.id, name: p.name, warehouseId: defWh, warehouseName: warehouses[0]?.name || defWh, qty: 1, cost: Number(p.cost || 0) });
+        renderManifestEditor();
+      };
+    }
+    loadFromRefSale();
 
     document.getElementById('f-del').onsubmit = async (e) => {
       e.preventDefault();
+      const btn = document.getElementById('btn-dl-sub');
       try {
         const cname = document.getElementById('dl-cname').value.trim();
         if (!cname) return Utils.toast('Enter Customer Name', 'error');
         const refNo = document.getElementById('dl-ref').value;
         const sale = sales.find(s => s.invoiceNo === refNo);
         const deliveryNo = existing?.deliveryNo || Utils.genDocNo('DEL');
-        await DB.save('deliveries', {
+
+        let batchCogs = existing?.fifoCogs || 0;
+        let batchBreakdown = existing?.fifoBreakdown || [];
+        let finalItems = existing?.items || [];
+
+        if (!existing) {
+          const activeLines = manifestLines.filter(x => x.productId && Number(x.qty) > 0);
+          if (refNo && !activeLines.length) {
+            return Utils.toast('Enter Deliver Qty > 0 for at least one item to sync Sales Order', 'error');
+          }
+          const freshProds = await DB.getAll('products');
+          batchCogs = 0;
+          batchBreakdown = [];
+          finalItems = [];
+
+          for (const it of activeLines) {
+            const dq = Number(it.qty);
+            if (it.maxRem !== undefined && dq > Number(it.maxRem)) {
+              return Utils.toast(`Cannot deliver more than remaining (${it.maxRem}) for ${it.name}`, 'error');
+            }
+            const prod = freshProds.find(p => p.id === it.productId);
+            const whId = it.warehouseId || defWh;
+            if (Number(prod?.stock?.[whId] || 0) < dq) {
+              return Utils.toast(`Insufficient stock of ${it.name} in selected warehouse!`, 'error');
+            }
+            const fRes = await FIFO.consume({ productId: it.productId, warehouseId: whId, qty: dq, fallbackCost: prod?.cost || it.cost || 0 });
+            batchCogs += fRes.totalCost;
+            batchBreakdown.push(...fRes.breakdown);
+            if (prod) {
+              prod.stock = prod.stock || {};
+              prod.stock[whId] = Number(prod.stock[whId] || 0) - dq;
+              await DB.save('products', prod);
+            }
+            finalItems.push({
+              lineIndex: it.lineIndex, productId: it.productId, name: prod?.name || it.name,
+              warehouseId: whId, warehouseName: warehouses.find(w => w.id === whId)?.name || whId,
+              qty: dq, cost: fRes.avgUnitCost || Number(prod?.cost || it.cost || 0)
+            });
+          }
+        }
+
+        btn.disabled = true;
+        btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Saving...`;
+
+        const savedDel = await DB.save('deliveries', {
           ...d,
           deliveryNo, date: document.getElementById('dl-date').value || Utils.today(),
           trackingNo: document.getElementById('dl-trk').value.trim() || deliveryNo,
@@ -435,12 +619,22 @@ export async function renderDeliveries(container) {
           deliveryFee: Number(document.getElementById('dl-fee').value) || 0,
           codAmount: existing?.codAmount ?? Number(sale?.dueAmount || 0),
           notes: document.getElementById('dl-note').value.trim(),
-          items: existing?.items?.length ? existing.items : [],
-          isCrossLocation: existing ? existing.isCrossLocation : !!sale?.isCrossLocation
+          items: finalItems, fifoCogs: batchCogs, fifoBreakdown: batchBreakdown,
+          isCrossLocation: existing ? existing.isCrossLocation : (new Set(finalItems.map(x => x.warehouseId)).size > 1)
         });
-        await Audit.log(existing ? 'DELIVERY_EDITED' : 'DELIVERY_CREATED', 'deliveries', deliveryNo);
-        Utils.closeModal(); Utils.toast('Delivery ' + deliveryNo + ' saved!'); renderDeliveries(container);
-      } catch (err) { Utils.toast('Save failed: ' + err.message, 'error'); }
+
+        const syncedSale = !existing ? await syncSaleFromDelivery(savedDel) : null;
+        await Audit.log(existing ? 'DELIVERY_EDITED' : 'DELIVERY_CREATED', 'deliveries', `${deliveryNo}${syncedSale ? ` -> ${syncedSale.invoiceNo} (${syncedSale.status})` : ''}`);
+        Utils.closeModal();
+        Utils.toast(syncedSale
+          ? `Saved ${deliveryNo} • ${syncedSale.invoiceNo} updated to ${syncedSale.status} (${syncedSale.delivered}/${syncedSale.ordered})!`
+          : `Delivery ${deliveryNo} saved!`);
+        renderDeliveries(container);
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-check"></i> Save &amp; Sync SO`;
+        Utils.toast('Save failed: ' + err.message, 'error');
+      }
     };
   };
 
