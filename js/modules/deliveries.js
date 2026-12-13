@@ -29,7 +29,6 @@ export async function deleteDeliveryWithSync(delivery) {
   let updatedSaleInfo = null;
   const delItems = delivery.items || [];
 
-  // 1. Restore warehouse stock for all items in this delivery waybill
   if (delItems.length > 0) {
     const allProds = await DB.getAll('products');
     for (const it of delItems) {
@@ -44,7 +43,6 @@ export async function deleteDeliveryWithSync(delivery) {
     }
   }
 
-  // 2. Reverse exact FIFO consumption for this delivery batch
   if (Array.isArray(delivery.fifoBreakdown) && delivery.fifoBreakdown.length > 0) {
     await FIFO.reverseConsumption(delivery.fifoBreakdown);
   } else if (delItems.length > 0) {
@@ -61,7 +59,6 @@ export async function deleteDeliveryWithSync(delivery) {
     }
   }
 
-  // 3. Roll back linked Sales Order deliveredQty & recalculate deliveryStatus
   if (delivery.refDocNo) {
     const sales = await DB.getAll('sales');
     const sale = sales.find(s => s.invoiceNo === delivery.refDocNo);
@@ -104,7 +101,6 @@ export async function deleteDeliveryWithSync(delivery) {
     }
   }
 
-  // 4. Remove delivery record & log audit
   await DB.remove('deliveries', delivery.id);
   await Audit.log(
     'DELIVERY_DELETED', 'deliveries',
