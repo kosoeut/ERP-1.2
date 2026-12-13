@@ -3,7 +3,7 @@ import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.
 import {
   getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   signOut, onAuthStateChanged, sendPasswordResetEmail,
-  setPersistence, browserLocalPersistence
+  setPersistence, browserSessionPersistence
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { DB } from './db.js';
 import { Utils } from './utils.js';
@@ -71,7 +71,7 @@ export const Auth = {
     if (!USE_FIREBASE && demoBox) demoBox.classList.remove('hidden');
 
     if (USE_FIREBASE && auth) {
-      await setPersistence(auth, browserLocalPersistence).catch(() => {});
+      await setPersistence(auth, browserSessionPersistence).catch(() => {});
     }
 
     let initialized = false;
@@ -93,7 +93,7 @@ export const Auth = {
 
       if (USE_FIREBASE) {
         try {
-          await setPersistence(auth, browserLocalPersistence);
+          await setPersistence(auth, browserSessionPersistence);
           const cred = await signInWithEmailAndPassword(auth, email, password);
           const user = await this.resolveUserByEmail(cred.user.email);
           localStorage.setItem('erp_last_uid', cred.user.uid);
